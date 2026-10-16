@@ -104,7 +104,62 @@ void initBLEScanner()
     pBLEScan->setActiveScan(true);
 }
 
+// ============================================================
+//  НЕБЛОКИРУЮЩИЙ СКАН: управление циклами сканирования
+// ============================================================
+static unsigned long scanStartTime = 0;
+static bool scanActive = false;
+
+void restartScan()
+{
+    BLEScan *pBLEScan = BLEDevice::getScan();
+    pBLEScan->start(SCAN_TIME_SECONDS, false);
+    scanStartTime = millis();
+    scanActive = true;
+    doConnect = false;
+}
+
+bool isScanComplete()
+{
+    if (!scanActive)
+        return true;
+    if (doConnect)
+    {
+        scanActive = false;
+        return true;
+    }
+    if (millis() - scanStartTime >= (SCAN_TIME_SECONDS * 1000UL))
+    {
+        BLEDevice::getScan()->stop();
+        scanActive = false;
+        return true;
+    }
+    return false;
+}
+
+// ============================================================
+//  НЕБЛОКИРУЮЩЕЕ ПОДКЛЮЧЕНИЕ: попытки с паузами
+// ============================================================
+static int connectAttempt = 0;
+static unsigned long connectPauseStart = 0;
+static bool connectInProgress = false;
+static bool connectResult = false;
+
+bool isConnectComplete()
+{
+    return !connectInProgress;
+}
+
 bool startBLEConnect()
+{
+    connectInProgress = true;
+    connectAttempt = 0;
+    connectResult = false;
+    connectPauseStart = 0;
+    return true;
+}
+
+static bool doSingleConnect()
 {
     if (pClient != nullptr)
         pClient = nullptr;
@@ -132,6 +187,49 @@ bool startBLEConnect()
     return true;
 }
 
+// Вызывается в loop() для неблокирующего выполнения попыток подключения
+// Возвращает: true если процесс ещё идёт, false если завершился (успех или провал)
+bool processConnectAttempts()
+{
+    if (!connectInProgress)
+        return false;
+
+    if (connectPauseStart > 0)
+    {
+        if (millis() - connectPauseStart < BLE_CONNECT_PAUSE_MS)
+            return true; // ещё ждём паузу
+        connectPauseStart = 0;
+    }
+
+    if (connectAttempt >= BLE_CONNECT_RETRIES)
+    {
+        connectInProgress = false;
+        connectResult = false;
+        return false;
+    }
+
+    connectAttempt++;
+    if (doSingleConnect())
+    {
+        connectInProgress = false;
+        connectResult = true;
+        return false;
+    }
+
+    if (connectAttempt < BLE_CONNECT_RETRIES)
+        connectPauseStart = millis();
+
+    return true; // ещё будут попытки
+}
+
+bool getConnectResult()
+{
+    return connectResult;
+}
+
+// ============================================================
+//  ОТПРАВКА КОМАНД И ИНИЦИАЛИЗАЦИЯ АДАПТЕРА
+// ============================================================
 bool sendCommandAndWait(const String &cmd, int timeoutMs)
 {
     if (!connected || pRemoteCharacteristic == nullptr)

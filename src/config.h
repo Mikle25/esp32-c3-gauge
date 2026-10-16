@@ -20,7 +20,7 @@
 #define SLEEP_TIME_SECONDS 0     
 #define BLE_CONNECT_RETRIES 3
 #define BLE_CONNECT_PAUSE_MS 2000
-#define SCAN_TIMEOUT_MS    120000 
+#define RESCAN_DELAY_MS    15000
 
 const unsigned long debounceDelay = 300;             
 const unsigned long PID_POLL_INTERVAL = 40;       // ИСПРАВЛЕНО: Опрашивать шину каждые 40 мс (это ~25 кадров в секунду!)
@@ -48,12 +48,22 @@ inline void updateLedBlink() {
 // ============================================================
 //  ГРАФИКА: БИТМАПЫ ИКОНОК (Размер 8x8 пикселей)
 // ============================================================
-// Иконка Bluetooth
+// Иконка Bluetooth (активна)
 const unsigned char bitmap_ble[] PROGMEM = {
   0x10, 0x18, 0x14, 0x16, 0x16, 0x14, 0x18, 0x10
 };
 
-// Иконка Wi-Fi (базовые волны)
-const unsigned char bitmap_wifi[] PROGMEM = {
-  0x3C, 0x42, 0x81, 0x00, 0x3C, 0x42, 0x00, 0x18
+// Иконка Bluetooth (неактивна / перечёркнута)
+const unsigned char bitmap_ble_off[] PROGMEM = {
+  0x10, 0x18, 0x14, 0x16, 0x16, 0x14, 0x18, 0x10
+};
+
+// Иконка песочных часов (CONNECTING / INIT)
+const unsigned char bitmap_hourglass[] PROGMEM = {
+  0x7E, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x7E
+};
+
+// Иконка сна / ожидания (WAIT_RESCAN)
+const unsigned char bitmap_sleep[] PROGMEM = {
+  0x3C, 0x42, 0x81, 0x81, 0x81, 0x81, 0x42, 0x3C
 };

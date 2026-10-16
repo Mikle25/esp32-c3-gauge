@@ -15,6 +15,8 @@ struct OBDParameter {
 inline float calcTemperature(uint16_t raw) { return (raw * 0.75f) - 48.0f; }
 inline float calcRPM(uint16_t raw)         { return raw * 0.25f; } 
 inline float calcSpeed(uint16_t raw)       { return raw * 1.0f; }  
+inline float calcRaw(uint16_t raw)         { return (float)raw; }
+inline float calcBatteryVoltage(uint16_t raw) { return raw * 0.00025f; }
 
 extern OBDParameter dbParams[];
 extern const uint8_t totalParams;
@@ -33,5 +35,4 @@ void parseVLinkerResponse(String line);
 uint8_t hexToByte(char high, char low);
 String buildCurrentPageMultiPid();
 
-// ИСПРАВЛЕНО: Чистая и одинаковая для всех файлов сигнатура функции экрана
-void updateDisplay(String status);
+void updateDisplay();

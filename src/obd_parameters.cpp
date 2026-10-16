@@ -4,14 +4,21 @@
 OBDParameter dbParams[] = {
     {"COOLANT", "4300", 1, -999.0, calcTemperature, true},
     {"OIL TEMP", "4402", 2, -999.0, calcTemperature, true},
-    {"ENGINE RPM", "0C", 2, -999.0, calcRPM, false},
-    {"VEHICLE SPEED", "0D", 1, -999.0, calcSpeed, false}};
+    {"SPEED", "0D", 1, -999.0, calcSpeed, false},
+    {"RPM", "0C", 2, -999.0, calcRPM, false},
+    {"C1", "4B23", 1, -999.0, calcRaw, false},
+    {"C2", "4B24", 1, -999.0, calcRaw, false},
+    {"C3", "4B25", 1, -999.0, calcRaw, false},
+    {"C4", "4B30", 1, -999.0, calcRaw, false},
+    {"", "586A", 1, -999.0, calcBatteryVoltage, true}};
 const uint8_t totalParams = sizeof(dbParams) / sizeof(OBDParameter);
 
 // 2. ДИНАМИЧЕСКИЙ КОНФИГУРАТОР СТРАНИЦ
 DisplayPage displayPages[] = {
+    {"SPEED/RPM", 2, {&dbParams[2], &dbParams[3], nullptr, nullptr}},
     {"ENGINE TEMPS", 2, {&dbParams[0], &dbParams[1], nullptr, nullptr}},
-    {"DRIVE GAUGES", 2, {&dbParams[2], &dbParams[3], nullptr, nullptr}}};
+    {"MISFIRE", 4, {&dbParams[4], &dbParams[5], &dbParams[6], &dbParams[7]}},
+    {"BATTERY V", 1, {&dbParams[8], nullptr, nullptr, nullptr}}};
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
 
 // Автоматическая сборка динамического запроса
@@ -91,6 +98,6 @@ void parseVLinkerResponse(String line)
   }
   if (updated)
   {
-    updateDisplay("");
+    updateDisplay();
   }
 }
