@@ -40,6 +40,7 @@ void setState(DeviceState newState)
 {
   deviceState = newState;
   stateEnterTime = millis();
+  updateDisplay(); // перерисовка при смене состояния
 }
 
 void setup()
@@ -51,13 +52,14 @@ void setup()
   WiFi.mode(WIFI_OFF);
 
   initDisplay();
+  showBootLogo();
 
   pinMode(TOUCH_BUTTON_PIN, INPUT_PULLDOWN);
   attachInterrupt(digitalPinToInterrupt(TOUCH_BUTTON_PIN), handleButtonPress, RISING);
 
   updateDisplay();
   initBLEScanner();
-  restartScan(); // запускаем первый цикл сканирования
+  restartScan();
   setState(STATE_SCANNING);
 }
 
@@ -66,11 +68,11 @@ void loop()
   unsigned long currentMillis = millis();
 
   // === ОБЩИЕ ДЕЙСТВИЯ ДЛЯ ВСЕХ СОСТОЯНИЙ ===
-  // LED: мигает пока не подключены, горит постоянно когда connected
-  if (!connected)
-    updateLedBlink();
-  else
+  // LED: горит только когда connected
+  if (connected)
     ledOn();
+  else
+    ledOff();
 
   // Debounce кнопки (вынесен из ISR, т.к. millis() не работает в ISR на ESP32)
   if (buttonPressed)
@@ -84,19 +86,15 @@ void loop()
     }
   }
 
-  // Обработка переключения страниц (работает всегда, кроме STATE_INIT)
-  if (pageChanged && deviceState != STATE_INIT)
+  // Обработка переключения страниц (работает всегда)
+  if (pageChanged)
   {
     pageChanged = false;
+    updateDisplay();
     if (deviceState == STATE_ACTIVE)
     {
-      updateDisplay();
       sendCommandAndWait(buildCurrentPageMultiPid());
       lastPidPollTime = currentMillis;
-    }
-    else
-    {
-      updateDisplay();
     }
   }
 
@@ -105,84 +103,53 @@ void loop()
   // ============================================================
   switch (deviceState)
   {
-    // ----------------------------------------------------------
     case STATE_SCANNING:
     {
-      updateDisplay();
-
       if (doConnect)
       {
-        // Устройство найдено колбэком — переходим к подключению
         setState(STATE_CONNECTING);
         startBLEConnect();
-        updateDisplay();
         break;
       }
 
       if (isScanComplete())
       {
-        // Скан завершился, устройство не найдено — пауза 15 сек
         setState(STATE_WAIT_RESCAN);
-        updateDisplay();
         break;
       }
       break;
     }
 
-    // ----------------------------------------------------------
     case STATE_CONNECTING:
     {
-      updateDisplay();
-
-      // processConnectAttempts() делает одну попытку за вызов,
-      // возвращает true пока процесс идёт, false когда завершён
       if (!processConnectAttempts())
       {
-        // Процесс подключения завершён
         if (getConnectResult())
-        {
-          // Успех — переходим к инициализации адаптера
           setState(STATE_INIT);
-          updateDisplay();
-        }
         else
-        {
-          // Все попытки провалились — пауза 15 сек
           setState(STATE_WAIT_RESCAN);
-          updateDisplay();
-        }
       }
       break;
     }
 
-    // ----------------------------------------------------------
     case STATE_INIT:
     {
-      updateDisplay();
-
       if (initVLinkerAdapter())
       {
-        // Инициализация успешна — переходим в активный режим
         setState(STATE_ACTIVE);
-        updateDisplay();
         lastPidPollTime = millis();
         lastTesterPresentTime = millis();
       }
       else
       {
-        // Инициализация провалилась — пауза 15 сек
         connected = false;
         setState(STATE_WAIT_RESCAN);
-        updateDisplay();
       }
       break;
     }
 
-    // ----------------------------------------------------------
     case STATE_ACTIVE:
     {
-      // Обновление дисплея при смене страницы уже обработано выше
-
       // Tester Present — поддержание сессии
       if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL)
       {
@@ -200,17 +167,12 @@ void loop()
       break;
     }
 
-    // ----------------------------------------------------------
     case STATE_WAIT_RESCAN:
     {
-      updateDisplay();
-
       if (currentMillis - stateEnterTime >= RESCAN_DELAY_MS)
       {
-        // Пауза истекла — запускаем новый цикл сканирования
         restartScan();
         setState(STATE_SCANNING);
-        updateDisplay();
       }
       break;
     }

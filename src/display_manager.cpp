@@ -17,22 +17,49 @@ void initDisplay()
             ;
 }
 
+// Ширина текста в пикселях (приблизительно, без getTextBounds)
+static uint8_t textWidth(const char *str, uint8_t size)
+{
+    uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12 : (size == 3) ? 18 : 24;
+    return strlen(str) * charW;
+}
+
+void showBootLogo()
+{
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+
+    // "BMW" крупно по центру
+    display.setTextSize(3);
+    const char *logo = "BMW";
+    uint8_t lw = textWidth(logo, 3);
+    display.setCursor((128 - lw) / 2, 18);
+    display.print(logo);
+
+    // Подпись снизу
+    display.setTextSize(1);
+    display.setCursor(0, 50);
+    display.print("  GAUGE v1.0");
+
+    display.display();
+    delay(2000);
+}
+
 // Выбор иконки статус-бара в зависимости от состояния устройства
 static const unsigned char *getStatusIcon()
 {
     if (connected)
-        return bitmap_ble;
+        return icon_check;
 
     switch (deviceState)
     {
+    case STATE_WAIT_RESCAN:
+        return icon_sleep;
+    case STATE_SCANNING:
     case STATE_CONNECTING:
     case STATE_INIT:
-        return bitmap_hourglass;
-    case STATE_WAIT_RESCAN:
-        return bitmap_sleep;
-    case STATE_SCANNING:
     default:
-        return bitmap_ble_off;
+        return icon_search;
     }
 }
 
@@ -44,10 +71,6 @@ static void drawStatusBar()
     // Иконка 8x8
     const unsigned char *icon = getStatusIcon();
     display.drawBitmap(0, 0, icon, 8, 8, SSD1306_WHITE);
-
-    // Если Bluetooth неактивен — перечёркиваем иконку
-    if (!connected && deviceState == STATE_SCANNING)
-        display.drawLine(0, 0, 8, 8, SSD1306_WHITE);
 
     // Заголовок страницы
     display.setCursor(12, 0);
@@ -61,13 +84,6 @@ static void drawStatusBar()
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 }
 
-// Ширина текста в пикселях (приблизительно, без getTextBounds)
-static uint8_t textWidth(const char *str, uint8_t size)
-{
-    uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12 : (size == 3) ? 18 : 24;
-    return strlen(str) * charW;
-}
-
 // Отрисовка одного параметра: label над значением, с очисткой области
 static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
                           const char *label, float value, uint8_t valueSize)
@@ -75,25 +91,26 @@ static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
     // Очищаем область box'а
     display.fillRect(x, y, w, h, SSD1306_BLACK);
 
-    // Центрируем группу (label + gap + value) по вертикали
+    // Label вверху, значение центрируется в оставшейся области
     uint8_t labelH = 8;               // size=1
     uint8_t gap = 2;                  // отступ между label и value
     uint8_t valueH = valueSize * 8;   // высота значения
-    uint8_t groupH = labelH + gap + valueH;
-    uint8_t topY = y + (h - groupH) / 2;
+    uint8_t valueAreaTop = y + labelH + gap;
+    uint8_t valueAreaH = h - labelH - gap;
+    uint8_t valueY = valueAreaTop + (valueAreaH - valueH) / 2;
 
-    // Label (size=1, по центру горизонтально)
+    // Label (size=1, по центру горизонтально, вверху box'а)
     display.setTextSize(1);
     uint8_t lw = textWidth(label, 1);
-    display.setCursor(x + (w - lw) / 2, topY);
+    display.setCursor(x + (w - lw) / 2, y);
     display.print(label);
 
-    // Значение (крупный шрифт, по центру горизонтально)
+    // Значение (крупный шрифт, по центру горизонтально и вертикально в оставшейся области)
     display.setTextSize(valueSize);
     if (value < -200.0f)
     {
         uint8_t vw = textWidth("---", valueSize);
-        display.setCursor(x + (w - vw) / 2, topY + labelH + gap);
+        display.setCursor(x + (w - vw) / 2, valueY);
         display.print("---");
     }
     else
@@ -104,7 +121,7 @@ static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
         else
             snprintf(buf, sizeof(buf), "%.1f", value);
         uint8_t vw = textWidth(buf, valueSize);
-        display.setCursor(x + (w - vw) / 2, topY + labelH + gap);
+        display.setCursor(x + (w - vw) / 2, valueY);
         display.print(buf);
     }
 }
@@ -184,10 +201,13 @@ static void drawLayout4(DisplayPage &page)
                  page.params[2]->label.c_str(),
                  page.params[2]->value, 1);
 
-    // Квадрант 4 (низ-право)
-    drawParamBox(65, 39, 63, 24,
-                 page.params[3]->label.c_str(),
-                 page.params[3]->value, 1);
+    // Квадрант 4 (низ-право) — только если 4 параметра
+    if (page.paramCount == 4)
+    {
+        drawParamBox(65, 39, 63, 24,
+                     page.params[3]->label.c_str(),
+                     page.params[3]->value, 1);
+    }
 }
 
 void updateDisplay()
