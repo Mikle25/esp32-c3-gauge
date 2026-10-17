@@ -7,16 +7,16 @@ struct OBDParameter {
   uint8_t  dataLength;
   float    value;
   float  (*calculate)(uint16_t);
-  bool     smoothFilter;   // <-- НОВОЕ ПОЛЕ
-  // при желании можно сразу завести коэффициент:
-  // float    filterAlpha;  // 0.2 = плавно, 1.0 = мгновенно
+  bool     smoothFilter;
+  uint8_t  decimals;   // 0 = целое, 1 = один знак после запятой
+  uint8_t  service;    // 0x01 = OBD-II, 0x22 = UDS
 };
 
 inline float calcTemperature(uint16_t raw) { return (raw * 0.75f) - 48.0f; }
 inline float calcRPM(uint16_t raw)         { return raw * 0.25f; } 
 inline float calcSpeed(uint16_t raw)       { return raw * 1.0f; }  
 inline float calcRaw(uint16_t raw)         { return (float)raw; }
-inline float calcBatteryVoltage(uint16_t raw) { return raw * 0.00025f; }
+inline float calcBatteryVoltage(uint16_t raw) { return raw / 1000.0f; }
 
 extern OBDParameter dbParams[];
 extern const uint8_t totalParams;

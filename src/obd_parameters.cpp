@@ -2,43 +2,38 @@
 
 // 1. БАЗА ДАННЫХ ВСЕХ ФИЗИЧЕСКИХ ДАТЧИКОВ (СКЛАД)
 OBDParameter dbParams[] = {
-    {"COOLANT", "4300", 1, -999.0, calcTemperature, true},
-    {"OIL TEMP", "4402", 2, -999.0, calcTemperature, true},
-    {"SPEED", "0D", 1, -999.0, calcSpeed, false},
-    {"RPM", "0C", 2, -999.0, calcRPM, false},
-    {"C1", "4B23", 1, -999.0, calcRaw, false},
-    {"C2", "4B24", 1, -999.0, calcRaw, false},
-    {"C3", "4B25", 1, -999.0, calcRaw, false},
-    {"C4", "4B30", 1, -999.0, calcRaw, false},
-    {"", "586A", 1, -999.0, calcBatteryVoltage, true}};
+    {"COOLANT", "4300", 1, -999.0, calcTemperature, true, 0, 0x22},
+    {"OIL TEMP", "4402", 2, -999.0, calcTemperature, true, 0, 0x22},
+    {"SPEED", "0D", 1, -999.0, calcSpeed, false, 0, 0x01},
+    {"RPM", "0C", 2, -999.0, calcRPM, false, 0, 0x01},
+    {"BATTERY", "42", 2, -999.0, calcBatteryVoltage, true, 1, 0x01},
+    {"IAT", "580F", 1, -999.0, calcTemperature, true, 0, 0x22},
+    {"TRANS TEMP", "4650", 1, -999.0, calcTemperature, true, 0, 0x22}
+};
+
 const uint8_t totalParams = sizeof(dbParams) / sizeof(OBDParameter);
 
 // 2. ДИНАМИЧЕСКИЙ КОНФИГУРАТОР СТРАНИЦ
 DisplayPage displayPages[] = {
     {"SPEED/RPM", 2, {&dbParams[2], &dbParams[3], nullptr, nullptr}},
     {"ENGINE TEMPS", 2, {&dbParams[0], &dbParams[1], nullptr, nullptr}},
-    {"MISFIRE", 4, {&dbParams[4], &dbParams[5], &dbParams[6], &dbParams[7]}},
-    {"BATTERY V", 1, {&dbParams[8], nullptr, nullptr, nullptr}}};
+    {"INTAKE AIR", 1, {&dbParams[5], nullptr, nullptr, nullptr}},
+    {"TRANS TEMP", 1, {&dbParams[6], nullptr, nullptr, nullptr}},
+    {"BATTERY V", 1, {&dbParams[4], nullptr, nullptr, nullptr}}
+  };
+
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
 
-// Автоматическая сборка динамического запроса
+// Автоматическая сборка динамического запроса (сервис из поля service)
 String buildCurrentPageMultiPid()
 {
   DisplayPage page = displayPages[currentPage];
-  if (page.params[0]->pidRequest == "0C" || page.params[0]->pidRequest == "0D")
-  {
-    String req = "01";
-    for (uint8_t i = 0; i < page.paramCount; i++)
-      req += page.params[i]->pidRequest;
-    return req;
-  }
-  else
-  {
-    String req = "22";
-    for (uint8_t i = 0; i < page.paramCount; i++)
-      req += page.params[i]->pidRequest;
-    return req;
-  }
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%02X", page.params[0]->service);
+  String req = buf;
+  for (uint8_t i = 0; i < page.paramCount; i++)
+    req += page.params[i]->pidRequest;
+  return req;
 }
 
 // УНИВЕРСАЛЬНЫЙ ДИНАМИЧЕСКИЙ МУЛЬТИ-ПАРСЕР С РАЗДЕЛЬНЫМ СГЛАЖИВАНИЕМ
@@ -46,7 +41,11 @@ void parseVLinkerResponse(String line)
 {
   Serial.printf("\n[RAW CAN ОТВЕТ]: '%s'\n", line.c_str());
   DisplayPage page = displayPages[currentPage];
-  String serviceMarker = (page.params[0]->pidRequest == "0C" || page.params[0]->pidRequest == "0D") ? "41" : "62";
+
+  // Маркер ответа: service + 0x40 (01→41, 22→62)
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%02X", page.params[0]->service + 0x40);
+  String serviceMarker = buf;
 
   int startIdx = line.indexOf(serviceMarker);
   if (startIdx == -1)
@@ -76,7 +75,6 @@ void parseVLinkerResponse(String line)
         }
         currentPos += (param->dataLength * 2);
 
-        // === НАЧАЛО ИНТЕГРАЦИИ МОДИФИЦИРОВАННОГО ФИЛЬТРА ===
         float newVal = param->calculate(rawValue);
 
         if (param->smoothFilter)
@@ -89,7 +87,6 @@ void parseVLinkerResponse(String line)
         {
           param->value = newVal;
         }
-        // === КОНЕЦ ИНТЕГРАЦИИ МОДИФИЦИРОВАННОГО ФИЛЬТРА ===
 
         Serial.printf("   └─> [ДИНАМИЧЕСКИЙ ПАРСЕР]: Найдено %s = %.1f\n", param->label.c_str(), param->value);
         updated = true;

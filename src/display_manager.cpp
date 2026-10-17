@@ -86,7 +86,7 @@ static void drawStatusBar()
 
 // Отрисовка одного параметра: label над значением, с очисткой области
 static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
-                          const char *label, float value, uint8_t valueSize)
+                          OBDParameter *param, uint8_t valueSize)
 {
     // Очищаем область box'а
     display.fillRect(x, y, w, h, SSD1306_BLACK);
@@ -101,13 +101,13 @@ static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
 
     // Label (size=1, по центру горизонтально, вверху box'а)
     display.setTextSize(1);
-    uint8_t lw = textWidth(label, 1);
+    uint8_t lw = textWidth(param->label.c_str(), 1);
     display.setCursor(x + (w - lw) / 2, y);
-    display.print(label);
+    display.print(param->label);
 
     // Значение (крупный шрифт, по центру горизонтально и вертикально в оставшейся области)
     display.setTextSize(valueSize);
-    if (value < -200.0f)
+    if (param->value < -200.0f)
     {
         uint8_t vw = textWidth("---", valueSize);
         display.setCursor(x + (w - vw) / 2, valueY);
@@ -116,10 +116,12 @@ static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
     else
     {
         char buf[16];
-        if (valueSize >= 3)
-            snprintf(buf, sizeof(buf), "%.0f", value);
+        if (param->decimals == 0)
+            snprintf(buf, sizeof(buf), "%.0f", param->value);
+        else if (param->decimals == 1)
+            snprintf(buf, sizeof(buf), "%.1f", param->value);
         else
-            snprintf(buf, sizeof(buf), "%.1f", value);
+            snprintf(buf, sizeof(buf), "%.2f", param->value);
         uint8_t vw = textWidth(buf, valueSize);
         display.setCursor(x + (w - vw) / 2, valueY);
         display.print(buf);
@@ -149,7 +151,12 @@ static void drawLayout1(DisplayPage &page)
     {
         display.setTextSize(4);
         char buf[16];
-        snprintf(buf, sizeof(buf), "%.0f", page.params[0]->value);
+        if (page.params[0]->decimals == 0)
+            snprintf(buf, sizeof(buf), "%.0f", page.params[0]->value);
+        else if (page.params[0]->decimals == 1)
+            snprintf(buf, sizeof(buf), "%.1f", page.params[0]->value);
+        else
+            snprintf(buf, sizeof(buf), "%.2f", page.params[0]->value);
         uint8_t vw = textWidth(buf, 4);
         display.setCursor((128 - vw) / 2, 28);
         display.print(buf);
@@ -166,14 +173,10 @@ static void drawLayout2(DisplayPage &page)
     display.drawLine(64, 10, 64, 63, SSD1306_WHITE);
 
     // Левый столбец
-    drawParamBox(0, 12, 63, 51,
-                 page.params[0]->label.c_str(),
-                 page.params[0]->value, 2);
+    drawParamBox(0, 12, 63, 51, page.params[0], 2);
 
     // Правый столбец
-    drawParamBox(65, 12, 63, 51,
-                 page.params[1]->label.c_str(),
-                 page.params[1]->value, 2);
+    drawParamBox(65, 12, 63, 51, page.params[1], 2);
 }
 
 // Layout: 4 параметра — 4 квадранта
@@ -187,43 +190,23 @@ static void drawLayout4(DisplayPage &page)
     display.drawLine(0, 37, 128, 37, SSD1306_WHITE);
 
     // Квадрант 1 (верх-лево)
-    drawParamBox(0, 12, 63, 24,
-                 page.params[0]->label.c_str(),
-                 page.params[0]->value, 1);
+    drawParamBox(0, 12, 63, 24, page.params[0], 1);
 
     // Квадрант 2 (верх-право)
-    drawParamBox(65, 12, 63, 24,
-                 page.params[1]->label.c_str(),
-                 page.params[1]->value, 1);
+    drawParamBox(65, 12, 63, 24, page.params[1], 1);
 
     // Квадрант 3 (низ-лево)
-    drawParamBox(0, 39, 63, 24,
-                 page.params[2]->label.c_str(),
-                 page.params[2]->value, 1);
+    drawParamBox(0, 39, 63, 24, page.params[2], 1);
 
     // Квадрант 4 (низ-право) — только если 4 параметра
     if (page.paramCount == 4)
     {
-        drawParamBox(65, 39, 63, 24,
-                     page.params[3]->label.c_str(),
-                     page.params[3]->value, 1);
+        drawParamBox(65, 39, 63, 24, page.params[3], 1);
     }
 }
 
 void updateDisplay()
 {
-    // Кэшируем последнее состояние, чтобы не перерисовывать без нужды
-    static DeviceState lastDeviceState = (DeviceState)-1;
-    static uint8_t lastPage = 255;
-    static bool lastConnected = false;
-
-    if (deviceState == lastDeviceState && currentPage == lastPage && connected == lastConnected)
-        return; // ничего не изменилось — пропускаем
-
-    lastDeviceState = deviceState;
-    lastPage = currentPage;
-    lastConnected = connected;
-
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
 

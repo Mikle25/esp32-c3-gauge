@@ -2,17 +2,16 @@
 #include "config.h"
 #include "obd_parameters.h"
 
+static BLEUUID advertiseUUID(BLE_ADVERTISE_UUID);
 static BLEUUID targetServiceUUID(BLE_SERVICE_UUID);
 static BLEUUID targetCharUUID(BLE_CHAR_UUID);
 
-// ИСПРАВЛЕНО: Определение глобальных переменных (без static)
 volatile boolean doConnect = false;
 volatile boolean connected = false;
 
 static BLEAdvertisedDevice *myDevice = nullptr;
 static BLERemoteCharacteristic *pRemoteCharacteristic = nullptr;
 static BLEClient *pClient = nullptr;
-static esp_ble_addr_type_t vLinkerAddrType = BLE_ADDR_TYPE_PUBLIC;
 
 String vLinkerBuffer = "";
 String vLinkerRxLog = "";
@@ -34,9 +33,11 @@ uint8_t hexToByte(char high, char low)
     return (toNibble(high) << 4) | toNibble(low);
 }
 
-// Прототип внешней функции парсера из главного файла
 void parseVLinkerResponse(String line);
 
+// ============================================================
+//  NOTIFY CALLBACK: приём данных от vLinker
+// ============================================================
 static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t length, bool isNotify)
 {
     for (size_t i = 0; i < length; i++)
@@ -45,58 +46,73 @@ static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t l
 
         if (c == '>')
         {
-            // Адаптер прислал символ готовности '>', значит ВСЕ кадры (0:, 1: и т.д.) приняты!
             if (vLinkerBuffer.length() > 0)
             {
                 vLinkerBuffer.replace(" ", "");
                 vLinkerBuffer.trim();
-
-                // Очищаем результирующую строку от служебных индексов кадров ISO-TP
                 vLinkerBuffer.replace("0:", "");
                 vLinkerBuffer.replace("1:", "");
                 vLinkerBuffer.replace("2:", "");
                 vLinkerBuffer.replace("3:", "");
 
-                // Передаем в глобальный буфер и отправляем на парсинг одну склеенную Payload-строку!
                 lastVLinkerLine = vLinkerBuffer;
                 vLinkerRxLog += vLinkerBuffer + "\n";
-
                 parseVLinkerResponse(vLinkerBuffer);
-
-                vLinkerBuffer = ""; // Очищаем рабочий буфер под следующий запрос
+                vLinkerBuffer = "";
             }
             commandReady = true;
         }
         else
         {
-            // Накапливаем все прилетающие символы в единый буфер, игнорируя переводы строк,
-            // чтобы склеить "0:..." и "1:..." в одно целое
             if (c != '\r' && c != '\n')
-            {
                 vLinkerBuffer += c;
-            }
         }
     }
 }
 
+// ============================================================
+//  CLIENT CALLBACK: реакция на дисконнект
+// ============================================================
+class MyClientCallback : public BLEClientCallbacks
+{
+    void onConnect(BLEClient *c) {}
+    void onDisconnect(BLEClient *c)
+    {
+        connected = false;
+        doConnect = false;
+        myDevice = nullptr;
+        commandReady = false;
+        vLinkerBuffer = "";
+        Serial.println("[BLE]: device disconnected");
+    }
+};
+
+// ============================================================
+//  SCAN CALLBACK: поиск vLinker по advertise UUID (18F0)
+// ============================================================
 class MyAdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
 {
-    void onResult(BLEAdvertisedDevice advertisedDevice)
+    void onResult(BLEAdvertisedDevice adv)
     {
-        String deviceName = advertisedDevice.getName().c_str();
-        if (deviceName.indexOf("vLinker") != -1 || deviceName.indexOf("VLINKER") != -1)
+        if (adv.haveServiceUUID() && adv.getServiceUUID().equals(advertiseUUID))
         {
-            vLinkerAddrType = advertisedDevice.getAddressType();
             BLEDevice::getScan()->stop();
-            myDevice = new BLEAdvertisedDevice(advertisedDevice);
+            if (myDevice != nullptr)
+                delete myDevice;
+            myDevice = new BLEAdvertisedDevice(adv);
             doConnect = true;
+            Serial.printf("[BLE SCAN] >>> vLinker found, RSSI=%d\n", adv.getRSSI());
         }
     }
 };
 
+// ============================================================
+//  ИНИЦИАЛИЗАЦИЯ BLE-СКАНЕРА
+// ============================================================
 void initBLEScanner()
 {
     BLEDevice::init("");
+    BLEDevice::setPower(ESP_PWR_LVL_N3);
     BLEScan *pBLEScan = BLEDevice::getScan();
     pBLEScan->setAdvertisedDeviceCallbacks(new MyAdvertisedDeviceCallbacks());
     pBLEScan->setInterval(1349);
@@ -105,29 +121,52 @@ void initBLEScanner()
 }
 
 // ============================================================
-//  НЕБЛОКИРУЮЩИЙ СКАН: управление циклами сканирования
+//  НЕБЛОКИРУЮЩИЙ СКАН
 // ============================================================
 static unsigned long scanStartTime = 0;
 static bool scanActive = false;
 
 void restartScan()
 {
+    // Останавливаем предыдущий скан если активен
+    if (scanActive)
+    {
+        BLEDevice::getScan()->stop();
+        scanActive = false;
+    }
+    // Удаляем старые объекты
+    if (myDevice != nullptr)
+    {
+        delete myDevice;
+        myDevice = nullptr;
+    }
+    if (pClient != nullptr)
+    {
+        delete pClient;
+        pClient = nullptr;
+    }
+    pRemoteCharacteristic = nullptr;
+    connected = false;
+    doConnect = false;
+
     BLEScan *pBLEScan = BLEDevice::getScan();
     pBLEScan->start(SCAN_TIME_SECONDS, false);
     scanStartTime = millis();
     scanActive = true;
-    doConnect = false;
+    Serial.println("[BLE]: scanning...");
 }
 
 bool isScanComplete()
 {
     if (!scanActive)
         return true;
+    // vLinker найден колбэком — скан уже остановлен
     if (doConnect)
     {
         scanActive = false;
         return true;
     }
+    // Таймаут
     if (millis() - scanStartTime >= (SCAN_TIME_SECONDS * 1000UL))
     {
         BLEDevice::getScan()->stop();
@@ -138,17 +177,12 @@ bool isScanComplete()
 }
 
 // ============================================================
-//  НЕБЛОКИРУЮЩЕЕ ПОДКЛЮЧЕНИЕ: попытки с паузами
+//  НЕБЛОКИРУЮЩЕЕ ПОДКЛЮЧЕНИЕ
 // ============================================================
 static int connectAttempt = 0;
 static unsigned long connectPauseStart = 0;
 static bool connectInProgress = false;
 static bool connectResult = false;
-
-bool isConnectComplete()
-{
-    return !connectInProgress;
-}
 
 bool startBLEConnect()
 {
@@ -162,33 +196,56 @@ bool startBLEConnect()
 static bool doSingleConnect()
 {
     if (pClient != nullptr)
+    {
+        pClient->disconnect();
+        delete pClient;
         pClient = nullptr;
+    }
+    Serial.println("[CONNECT] Creating BLE client...");
     pClient = BLEDevice::createClient();
-    if (!pClient->connect(myDevice->getAddress(), vLinkerAddrType))
+    pClient->setClientCallbacks(new MyClientCallback());
+
+    if (!pClient->connect(myDevice))
+    {
+        Serial.println("[CONNECT] FAILED: could not connect to device");
         return false;
+    }
+    Serial.println("[CONNECT] Connected! Getting service...");
 
     BLERemoteService *pRemoteService = pClient->getService(targetServiceUUID);
     if (pRemoteService == nullptr)
     {
+        Serial.println("[CONNECT] FAILED: service not found");
         pClient->disconnect();
         return false;
     }
+    Serial.println("[CONNECT] Service found! Getting characteristic...");
 
     pRemoteCharacteristic = pRemoteService->getCharacteristic(targetCharUUID);
     if (pRemoteCharacteristic == nullptr)
     {
+        Serial.println("[CONNECT] FAILED: characteristic not found");
         pClient->disconnect();
         return false;
     }
+    Serial.println("[CONNECT] Characteristic found! Registering notify...");
 
     if (pRemoteCharacteristic->canNotify())
+    {
         pRemoteCharacteristic->registerForNotify(notifyCallback);
+        Serial.println("[CONNECT] Notify registered OK");
+    }
+    else
+    {
+        Serial.println("[CONNECT] WARNING: characteristic does not support notify");
+    }
     connected = true;
+    commandReady = true;
+    vLinkerBuffer = "";
+    Serial.println("[CONNECT] >>> SUCCESS! <<<");
     return true;
 }
 
-// Вызывается в loop() для неблокирующего выполнения попыток подключения
-// Возвращает: true если процесс ещё идёт, false если завершился (успех или провал)
 bool processConnectAttempts()
 {
     if (!connectInProgress)
@@ -197,7 +254,7 @@ bool processConnectAttempts()
     if (connectPauseStart > 0)
     {
         if (millis() - connectPauseStart < BLE_CONNECT_PAUSE_MS)
-            return true; // ещё ждём паузу
+            return true;
         connectPauseStart = 0;
     }
 
@@ -219,7 +276,7 @@ bool processConnectAttempts()
     if (connectAttempt < BLE_CONNECT_RETRIES)
         connectPauseStart = millis();
 
-    return true; // ещё будут попытки
+    return true;
 }
 
 bool getConnectResult()
@@ -283,5 +340,6 @@ bool initVLinkerAdapter()
         Serial.println("[INIT] >>> СЕССИЯ 10 03 АКТИВИРОВАНА НА МОТОРЕ! <<<");
         return true;
     }
+    Serial.println("[INIT] FAILED: сессия 10 03 не активирована (двигатель выключен?)");
     return false;
 }

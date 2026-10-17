@@ -27,6 +27,7 @@ const unsigned long PID_POLL_INTERVAL = 40;       // ИСПРАВЛЕНО: Оп�
 const unsigned long TESTER_PRESENT_INTERVAL = 4000; // ИСПРАВЛЕНО: Увеличили до 4 сек, чтобы реже перебивать поток оборотов пакетом 3E00
 
 
+#define BLE_ADVERTISE_UUID "18F0"
 #define BLE_SERVICE_UUID   "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2"
 #define BLE_CHAR_UUID      "BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F"
 

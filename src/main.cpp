@@ -35,11 +35,16 @@ void goToSleep()
   esp_deep_sleep_start();
 }
 
+static bool initDone = false;  // флаг однократной инициализации адаптера
+
 // Переход в новое состояние конечного автомата
 void setState(DeviceState newState)
 {
   deviceState = newState;
   stateEnterTime = millis();
+  // Сбрасываем флаг init при новом цикле подключения
+  if (newState == STATE_CONNECTING)
+    initDone = false;
   updateDisplay(); // перерисовка при смене состояния
 }
 
@@ -68,11 +73,8 @@ void loop()
   unsigned long currentMillis = millis();
 
   // === ОБЩИЕ ДЕЙСТВИЯ ДЛЯ ВСЕХ СОСТОЯНИЙ ===
-  // LED: горит только когда connected
-  if (connected)
-    ledOn();
-  else
-    ledOff();
+  // LED выключен всегда (не мешает водителю)
+  ledOff();
 
   // Debounce кнопки (вынесен из ISR, т.к. millis() не работает в ISR на ESP32)
   if (buttonPressed)
@@ -105,17 +107,18 @@ void loop()
   {
     case STATE_SCANNING:
     {
-      if (doConnect)
-      {
-        setState(STATE_CONNECTING);
-        startBLEConnect();
-        break;
-      }
-
       if (isScanComplete())
       {
-        setState(STATE_WAIT_RESCAN);
-        break;
+        // isScanComplete() останавливает скан, doConnect уже установлен колбэком
+        if (doConnect)
+        {
+          setState(STATE_CONNECTING);
+          startBLEConnect();
+        }
+        else
+        {
+          setState(STATE_WAIT_RESCAN);
+        }
       }
       break;
     }
@@ -134,16 +137,21 @@ void loop()
 
     case STATE_INIT:
     {
-      if (initVLinkerAdapter())
+      // Вызываем initVLinkerAdapter() только ОДИН раз при входе в состояние
+      if (!initDone)
       {
-        setState(STATE_ACTIVE);
-        lastPidPollTime = millis();
-        lastTesterPresentTime = millis();
-      }
-      else
-      {
-        connected = false;
-        setState(STATE_WAIT_RESCAN);
+        initDone = true;
+        if (initVLinkerAdapter())
+        {
+          setState(STATE_ACTIVE);
+          lastPidPollTime = millis();
+          lastTesterPresentTime = millis();
+        }
+        else
+        {
+          connected = false;
+          setState(STATE_WAIT_RESCAN);
+        }
       }
       break;
     }
