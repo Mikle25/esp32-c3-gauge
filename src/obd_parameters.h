@@ -17,6 +17,7 @@ inline float calcRPM(uint16_t raw)         { return raw * 0.25f; }
 inline float calcSpeed(uint16_t raw)       { return raw * 1.0f; }  
 inline float calcRaw(uint16_t raw)         { return (float)raw; }
 inline float calcBatteryVoltage(uint16_t raw) { return raw / 1000.0f; }
+inline float calcBoostPressure(uint16_t raw) { return raw * 20.0f / 256.0f; }
 
 extern OBDParameter dbParams[];
 extern const uint8_t totalParams;

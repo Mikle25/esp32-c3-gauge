@@ -87,124 +87,94 @@ static void drawStatusBar()
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 }
 
-// Отрисовка одного параметра: label над значением, с очисткой области
-static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
-                         OBDParameter *param, uint8_t valueSize)
+// Вспомогательная: форматирование значения в buf
+static void formatValue(char *buf, size_t sz, OBDParameter *param)
 {
-    // Очищаем область box'а
-    display.fillRect(x, y, w, h, SSD1306_BLACK);
-
-    // Label вверху, значение центрируется в оставшейся области
-    uint8_t labelH = 8;             // size=1
-    uint8_t gap = 2;                // отступ между label и value
-    uint8_t valueH = valueSize * 8; // высота значения
-    uint8_t valueAreaTop = y + labelH + gap;
-    uint8_t valueAreaH = h - labelH - gap;
-    uint8_t valueY = valueAreaTop + (valueAreaH - valueH) / 2;
-
-    // Label (size=1, по центру горизонтально, вверху box'а)
-    display.setTextSize(1);
-    uint8_t lw = textWidth(param->label.c_str(), 1);
-    display.setCursor(x + (w - lw) / 2, y);
-    display.print(param->label);
-
-    // Значение (крупный шрифт, по центру горизонтально и вертикально в оставшейся области)
-    display.setTextSize(valueSize);
     if (param->value < -200.0f)
-    {
-        uint8_t vw = textWidth("---", valueSize);
-        display.setCursor(x + (w - vw) / 2, valueY);
-        display.print("---");
-    }
+        snprintf(buf, sz, "---");
+    else if (param->decimals == 0)
+        snprintf(buf, sz, "%.0f", param->value);
+    else if (param->decimals == 1)
+        snprintf(buf, sz, "%.1f", param->value);
     else
-    {
-        char buf[16];
-        if (param->decimals == 0)
-            snprintf(buf, sizeof(buf), "%.0f", param->value);
-        else if (param->decimals == 1)
-            snprintf(buf, sizeof(buf), "%.1f", param->value);
-        else
-            snprintf(buf, sizeof(buf), "%.2f", param->value);
-        uint8_t vw = textWidth(buf, valueSize);
-        display.setCursor(x + (w - vw) / 2, valueY);
-        display.print(buf);
-    }
+        snprintf(buf, sz, "%.2f", param->value);
 }
 
-// Layout: 1 параметр на весь экран
+// Layout: 1 параметр на весь экран (label сверху, value size=4 по центру)
 static void drawLayout1(DisplayPage &page)
 {
-    // Очищаем область данных
     display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
 
-    // Label (size=1)
+    // Label (size=1, сверху)
     display.setTextSize(1);
     display.setCursor(0, 12);
     display.print(page.params[0]->label);
 
-    // Значение — крупно по центру
-    if (page.params[0]->value < -200.0f)
+    // Value (size=4, по центру)
+    char buf[16];
+    formatValue(buf, sizeof(buf), page.params[0]);
+    display.setTextSize(4);
+    uint8_t vw = textWidth(buf, 4);
+    display.setCursor((128 - vw) / 2, 28);
+    display.print(buf);
+}
+
+// Layout: 2 параметра — 2 строки (label сверху, value size=2 по центру)
+static void drawLayout2(DisplayPage &page)
+{
+    display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
+
+    const uint8_t rowH = 27; // 54 / 2
+    for (uint8_t i = 0; i < 2; i++)
     {
-        display.setTextSize(4);
-        uint8_t vw = textWidth("---", 4);
-        display.setCursor((128 - vw) / 2, 28);
-        display.print("---");
-    }
-    else
-    {
-        display.setTextSize(4);
+        uint8_t y = 10 + i * rowH;
+        OBDParameter *p = page.params[i];
+
+        // Разделительная линия между строками
+        if (i > 0)
+            display.drawLine(0, y, 128, y, SSD1306_WHITE);
+
+        // Label (size=1, слева, по центру вертикали)
+        display.setTextSize(1);
+        display.setCursor(2, y + 10);
+        display.print(p->label);
+
+        // Value (size=2, справа, по центру вертикали)
         char buf[16];
-        if (page.params[0]->decimals == 0)
-            snprintf(buf, sizeof(buf), "%.0f", page.params[0]->value);
-        else if (page.params[0]->decimals == 1)
-            snprintf(buf, sizeof(buf), "%.1f", page.params[0]->value);
-        else
-            snprintf(buf, sizeof(buf), "%.2f", page.params[0]->value);
-        uint8_t vw = textWidth(buf, 4);
-        display.setCursor((128 - vw) / 2, 28);
+        formatValue(buf, sizeof(buf), p);
+        display.setTextSize(2);
+        uint8_t vw = textWidth(buf, 2);
+        display.setCursor(126 - vw, y + 6);
         display.print(buf);
     }
 }
 
-// Layout: 2 параметра — 2 столбца
-static void drawLayout2(DisplayPage &page)
-{
-    // Очищаем область данных
-    display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
-
-    // Вертикальная линия по центру
-    display.drawLine(64, 10, 64, 63, SSD1306_WHITE);
-
-    // Левый столбец
-    drawParamBox(0, 12, 63, 51, page.params[0], 2);
-
-    // Правый столбец
-    drawParamBox(65, 12, 63, 51, page.params[1], 2);
-}
-
-// Layout: 4 параметра — 4 квадранта
+// Layout: 3-4 параметра — построчно (label слева, value справа, size=1)
 static void drawLayout4(DisplayPage &page)
 {
-    // Очищаем область данных
     display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
 
-    // Вертикальная и горизонтальная линии
-    display.drawLine(64, 10, 64, 63, SSD1306_WHITE);
-    display.drawLine(0, 37, 128, 37, SSD1306_WHITE);
-
-    // Квадрант 1 (верх-лево)
-    drawParamBox(0, 12, 63, 24, page.params[0], 1);
-
-    // Квадрант 2 (верх-право)
-    drawParamBox(65, 12, 63, 24, page.params[1], 1);
-
-    // Квадрант 3 (низ-лево)
-    drawParamBox(0, 39, 63, 24, page.params[2], 1);
-
-    // Квадрант 4 (низ-право) — только если 4 параметра
-    if (page.paramCount == 4)
+    uint8_t rowH = (page.paramCount == 3) ? 18 : 13; // 54 / 3 = 18, 54 / 4 ≈ 13
+    for (uint8_t i = 0; i < page.paramCount; i++)
     {
-        drawParamBox(65, 39, 63, 24, page.params[3], 1);
+        uint8_t y = 10 + i * rowH;
+        OBDParameter *p = page.params[i];
+
+        // Разделительная линия
+        if (i > 0)
+            display.drawLine(0, y, 128, y, SSD1306_WHITE);
+
+        // Label слева
+        display.setTextSize(1);
+        display.setCursor(2, y + (rowH - 8) / 2);
+        display.print(p->label);
+
+        // Value справа
+        char buf[16];
+        formatValue(buf, sizeof(buf), p);
+        uint8_t vw = textWidth(buf, 1);
+        display.setCursor(126 - vw, y + (rowH - 8) / 2);
+        display.print(buf);
     }
 }
 
