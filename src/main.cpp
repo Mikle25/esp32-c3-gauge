@@ -12,6 +12,7 @@ volatile bool buttonPressed = false;
 unsigned long lastDebounceTime = 0;
 unsigned long lastPidPollTime = 0;
 unsigned long lastTesterPresentTime = 0;
+unsigned long lastUserActivityTime = 0;  // таймер бездействия для автосна
 
 // Конечный автомат устройства
 DeviceState deviceState = STATE_SCANNING;
@@ -32,6 +33,7 @@ void goToSleep()
   display.display();
   ledOff();
   delay(2000);
+  esp_deep_sleep_enable_gpio_wakeup(1ULL << GPIO_NUM_4, ESP_GPIO_WAKEUP_GPIO_HIGH);
   esp_deep_sleep_start();
 }
 
@@ -85,6 +87,7 @@ void loop()
       currentPage = (currentPage + 1) % totalPages;
       pageChanged = true;
       lastDebounceTime = currentMillis;
+      lastUserActivityTime = currentMillis;  // сброс таймера бездействия
     }
   }
 
@@ -158,6 +161,13 @@ void loop()
 
     case STATE_ACTIVE:
     {
+      // Автосон: 5 минут без нажатий → deep sleep
+      if (currentMillis - lastUserActivityTime >= ACTIVE_SLEEP_TIMEOUT_MS)
+      {
+        goToSleep();
+        break;
+      }
+
       // Tester Present — поддержание сессии
       if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL)
       {

@@ -8,7 +8,8 @@ OBDParameter dbParams[] = {
     {"RPM", "0C", 2, -999.0, calcRPM, false, 0, 0x01},
     {"BATTERY", "42", 2, -999.0, calcBatteryVoltage, true, 1, 0x01},
     {"IAT", "580F", 1, -999.0, calcTemperature, true, 0, 0x22},
-    {"TRANS TEMP", "4650", 1, -999.0, calcTemperature, true, 0, 0x22}
+    {"TRANS TEMP", "4650", 1, -999.0, calcTemperature, true, 0, 0x22},
+    {"FUEL L", "583B", 1, -999.0, calcRaw, true, 0, 0x22}
 };
 
 const uint8_t totalParams = sizeof(dbParams) / sizeof(OBDParameter);
@@ -19,7 +20,8 @@ DisplayPage displayPages[] = {
     {"ENGINE TEMPS", 2, {&dbParams[0], &dbParams[1], nullptr, nullptr}},
     {"INTAKE AIR", 1, {&dbParams[5], nullptr, nullptr, nullptr}},
     {"TRANS TEMP", 1, {&dbParams[6], nullptr, nullptr, nullptr}},
-    {"BATTERY V", 1, {&dbParams[4], nullptr, nullptr, nullptr}}
+    {"BATTERY V", 1, {&dbParams[4], nullptr, nullptr, nullptr}},
+    {"FUEL LEVEL", 1, {&dbParams[7], nullptr, nullptr, nullptr}}
   };
 
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);

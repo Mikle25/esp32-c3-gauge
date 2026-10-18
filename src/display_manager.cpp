@@ -15,12 +15,15 @@ void initDisplay()
     if (!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS))
         for (;;)
             ;
+    display.setRotation(2);
 }
 
 // Ширина текста в пикселях (приблизительно, без getTextBounds)
 static uint8_t textWidth(const char *str, uint8_t size)
 {
-    uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12 : (size == 3) ? 18 : 24;
+    uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12
+                                  : (size == 3)   ? 18
+                                                  : 24;
     return strlen(str) * charW;
 }
 
@@ -39,7 +42,7 @@ void showBootLogo()
     // Подпись снизу
     display.setTextSize(1);
     display.setCursor(0, 50);
-    display.print("  GAUGE v1.0");
+    display.print("  GAUGE v2.0");
 
     display.display();
     delay(2000);
@@ -86,15 +89,15 @@ static void drawStatusBar()
 
 // Отрисовка одного параметра: label над значением, с очисткой области
 static void drawParamBox(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
-                          OBDParameter *param, uint8_t valueSize)
+                         OBDParameter *param, uint8_t valueSize)
 {
     // Очищаем область box'а
     display.fillRect(x, y, w, h, SSD1306_BLACK);
 
     // Label вверху, значение центрируется в оставшейся области
-    uint8_t labelH = 8;               // size=1
-    uint8_t gap = 2;                  // отступ между label и value
-    uint8_t valueH = valueSize * 8;   // высота значения
+    uint8_t labelH = 8;             // size=1
+    uint8_t gap = 2;                // отступ между label и value
+    uint8_t valueH = valueSize * 8; // высота значения
     uint8_t valueAreaTop = y + labelH + gap;
     uint8_t valueAreaH = h - labelH - gap;
     uint8_t valueY = valueAreaTop + (valueAreaH - valueH) / 2;
