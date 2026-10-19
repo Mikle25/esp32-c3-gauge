@@ -12,11 +12,11 @@ volatile bool buttonPressed = false;
 unsigned long lastDebounceTime = 0;
 unsigned long lastPidPollTime = 0;
 unsigned long lastTesterPresentTime = 0;
-unsigned long lastUserActivityTime = 0;  // таймер бездействия для автосна
+unsigned long lastUserActivityTime = 0; // таймер бездействия для автосна
 
 // Конечный автомат устройства
 DeviceState deviceState = STATE_SCANNING;
-unsigned long stateEnterTime = 0;  // время входа в текущее состояние (для таймаутов)
+unsigned long stateEnterTime = 0; // время входа в текущее состояние (для таймаутов)
 
 // ISR: только выставляет флаг, без millis() и debounce
 void IRAM_ATTR handleButtonPress()
@@ -37,7 +37,7 @@ void goToSleep()
   esp_deep_sleep_start();
 }
 
-static bool initDone = false;  // флаг однократной инициализации адаптера
+static bool initDone = false; // флаг однократной инициализации адаптера
 
 // Переход в новое состояние конечного автомата
 void setState(DeviceState newState)
@@ -58,13 +58,16 @@ void setup()
   ledOff();
   WiFi.mode(WIFI_OFF);
 
+  // Инициализируем базу данных в ОЗУ в первую очередь!
+  initObdDatabase(); 
+
   initDisplay();
-  showBootLogo();
+  showBootLogo(); // Показывает логотип на 2 секунды
 
   pinMode(TOUCH_BUTTON_PIN, INPUT_PULLDOWN);
   attachInterrupt(digitalPinToInterrupt(TOUCH_BUTTON_PIN), handleButtonPress, RISING);
 
-  updateDisplay();
+  updateDisplay(); // Теперь отработает корректно и отрисует первый экран "DRIVE INFO"
   initBLEScanner();
   restartScan();
   setState(STATE_SCANNING);
@@ -87,7 +90,7 @@ void loop()
       currentPage = (currentPage + 1) % totalPages;
       pageChanged = true;
       lastDebounceTime = currentMillis;
-      lastUserActivityTime = currentMillis;  // сброс таймера бездействия
+      lastUserActivityTime = currentMillis; // сброс таймера бездействия
     }
   }
 
@@ -108,91 +111,91 @@ void loop()
   // ============================================================
   switch (deviceState)
   {
-    case STATE_SCANNING:
+  case STATE_SCANNING:
+  {
+    if (isScanComplete())
     {
-      if (isScanComplete())
+      // isScanComplete() останавливает скан, doConnect уже установлен колбэком
+      if (doConnect)
       {
-        // isScanComplete() останавливает скан, doConnect уже установлен колбэком
-        if (doConnect)
-        {
-          setState(STATE_CONNECTING);
-          startBLEConnect();
-        }
-        else
-        {
-          setState(STATE_WAIT_RESCAN);
-        }
+        setState(STATE_CONNECTING);
+        startBLEConnect();
       }
+      else
+      {
+        setState(STATE_WAIT_RESCAN);
+      }
+    }
+    break;
+  }
+
+  case STATE_CONNECTING:
+  {
+    if (!processConnectAttempts())
+    {
+      if (getConnectResult())
+        setState(STATE_INIT);
+      else
+        setState(STATE_WAIT_RESCAN);
+    }
+    break;
+  }
+
+  case STATE_INIT:
+  {
+    // Вызываем initVLinkerAdapter() только ОДИН раз при входе в состояние
+    if (!initDone)
+    {
+      initDone = true;
+      if (initVLinkerAdapter())
+      {
+        setState(STATE_ACTIVE);
+        lastPidPollTime = millis();
+        lastTesterPresentTime = millis();
+      }
+      else
+      {
+        connected = false;
+        setState(STATE_WAIT_RESCAN);
+      }
+    }
+    break;
+  }
+
+  case STATE_ACTIVE:
+  {
+    // Автосон: 5 минут без нажатий → deep sleep
+    if (currentMillis - lastUserActivityTime >= ACTIVE_SLEEP_TIMEOUT_MS)
+    {
+      goToSleep();
       break;
     }
 
-    case STATE_CONNECTING:
+    // Tester Present — поддержание сессии
+    if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL)
     {
-      if (!processConnectAttempts())
-      {
-        if (getConnectResult())
-          setState(STATE_INIT);
-        else
-          setState(STATE_WAIT_RESCAN);
-      }
-      break;
+      lastTesterPresentTime = currentMillis;
+      sendCommandAndWait("3E00");
     }
 
-    case STATE_INIT:
+    // Опрос PID
+    if (currentMillis - lastPidPollTime >= PID_POLL_INTERVAL)
     {
-      // Вызываем initVLinkerAdapter() только ОДИН раз при входе в состояние
-      if (!initDone)
-      {
-        initDone = true;
-        if (initVLinkerAdapter())
-        {
-          setState(STATE_ACTIVE);
-          lastPidPollTime = millis();
-          lastTesterPresentTime = millis();
-        }
-        else
-        {
-          connected = false;
-          setState(STATE_WAIT_RESCAN);
-        }
-      }
-      break;
+      lastPidPollTime = currentMillis;
+      String dynamicMultiPid = buildCurrentPageMultiPid();
+      sendCommandAndWait(dynamicMultiPid);
     }
+    break;
+  }
 
-    case STATE_ACTIVE:
+  case STATE_WAIT_RESCAN:
+  {
+    if (currentMillis - stateEnterTime >= RESCAN_DELAY_MS)
     {
-      // Автосон: 5 минут без нажатий → deep sleep
-      if (currentMillis - lastUserActivityTime >= ACTIVE_SLEEP_TIMEOUT_MS)
-      {
-        goToSleep();
-        break;
-      }
-
-      // Tester Present — поддержание сессии
-      if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL)
-      {
-        lastTesterPresentTime = currentMillis;
-        sendCommandAndWait("3E00");
-      }
-
-      // Опрос PID
-      if (currentMillis - lastPidPollTime >= PID_POLL_INTERVAL)
-      {
-        lastPidPollTime = currentMillis;
-        String dynamicMultiPid = buildCurrentPageMultiPid();
-        sendCommandAndWait(dynamicMultiPid);
-      }
-      break;
+      restartScan();
+      setState(STATE_SCANNING);
     }
-
-    case STATE_WAIT_RESCAN:
-    {
-      if (currentMillis - stateEnterTime >= RESCAN_DELAY_MS)
-      {
-        restartScan();
-        setState(STATE_SCANNING);
-      }
-      break;
-    }
+    break;
+  }
   }
 }

@@ -3,6 +3,8 @@
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
+OBDParameter* findParamByPid(uint16_t pid);
+
 // Внешние переменные из main.cpp и ble_manager
 extern DeviceState deviceState;
 extern volatile uint8_t currentPage;
@@ -100,46 +102,43 @@ static void formatValue(char *buf, size_t sz, OBDParameter *param)
         snprintf(buf, sz, "%.2f", param->value);
 }
 
-// Layout: 1 параметр на весь экран (label сверху, value size=4 по центру)
+// Исправленный Layout 1
 static void drawLayout1(DisplayPage &page)
 {
     display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
+    OBDParameter *p = findParamByPid(page.paramPids[0]);
+    if (!p) return;
 
-    // Label (size=1, сверху)
     display.setTextSize(1);
     display.setCursor(0, 12);
-    display.print(page.params[0]->label);
+    display.print(p->label);
 
-    // Value (size=4, по центру)
     char buf[16];
-    formatValue(buf, sizeof(buf), page.params[0]);
+    formatValue(buf, sizeof(buf), p);
     display.setTextSize(4);
     uint8_t vw = textWidth(buf, 4);
     display.setCursor((128 - vw) / 2, 28);
     display.print(buf);
 }
 
-// Layout: 2 параметра — 2 строки (label сверху, value size=2 по центру)
+// Исправленный Layout 2
 static void drawLayout2(DisplayPage &page)
 {
     display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
-
-    const uint8_t rowH = 27; // 54 / 2
+    const uint8_t rowH = 27; 
+    
     for (uint8_t i = 0; i < 2; i++)
     {
         uint8_t y = 10 + i * rowH;
-        OBDParameter *p = page.params[i];
+        OBDParameter *p = findParamByPid(page.paramPids[i]);
+        if (!p) continue;
 
-        // Разделительная линия между строками
-        if (i > 0)
-            display.drawLine(0, y, 128, y, SSD1306_WHITE);
+        if (i > 0) display.drawLine(0, y, 128, y, SSD1306_WHITE);
 
-        // Label (size=1, слева, по центру вертикали)
         display.setTextSize(1);
         display.setCursor(2, y + 10);
         display.print(p->label);
 
-        // Value (size=2, справа, по центру вертикали)
         char buf[16];
         formatValue(buf, sizeof(buf), p);
         display.setTextSize(2);
@@ -149,27 +148,24 @@ static void drawLayout2(DisplayPage &page)
     }
 }
 
-// Layout: 3-4 параметра — построчно (label слева, value справа, size=1)
+// Исправленный Layout 4
 static void drawLayout4(DisplayPage &page)
 {
     display.fillRect(0, 10, 128, 54, SSD1306_BLACK);
-
-    uint8_t rowH = (page.paramCount == 3) ? 18 : 13; // 54 / 3 = 18, 54 / 4 ≈ 13
+    uint8_t rowH = (page.paramCount == 3) ? 18 : 13; 
+    
     for (uint8_t i = 0; i < page.paramCount; i++)
     {
         uint8_t y = 10 + i * rowH;
-        OBDParameter *p = page.params[i];
+        OBDParameter *p = findParamByPid(page.paramPids[i]);
+        if (!p) continue;
 
-        // Разделительная линия
-        if (i > 0)
-            display.drawLine(0, y, 128, y, SSD1306_WHITE);
+        if (i > 0) display.drawLine(0, y, 128, y, SSD1306_WHITE);
 
-        // Label слева
         display.setTextSize(1);
         display.setCursor(2, y + (rowH - 8) / 2);
         display.print(p->label);
 
-        // Value справа
         char buf[16];
         formatValue(buf, sizeof(buf), p);
         uint8_t vw = textWidth(buf, 1);
