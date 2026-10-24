@@ -5,6 +5,7 @@
 #include "ble_manager.h"
 #include "display_manager.h"
 #include "esp_sleep.h"
+#include <driver/gpio.h>
 
 volatile uint8_t currentPage = 0;
 volatile bool pageChanged = false;
@@ -33,8 +34,16 @@ void goToSleep()
   display.display();
   ledOff();
   delay(2000);
-  esp_deep_sleep_enable_gpio_wakeup(1ULL << TOUCH_BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_HIGH);
-  esp_deep_sleep_start();
+
+  // GPIO7 не является RTC-пином ESP32-C3, поэтому deep-sleep wakeup от него
+  // не срабатывает. Используем light sleep, где пробуждение по любому GPIO
+  // работает через gpio_wakeup_enable + esp_sleep_enable_gpio_wakeup.
+  gpio_wakeup_enable((gpio_num_t)TOUCH_BUTTON_PIN, GPIO_INTR_HIGH_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  esp_light_sleep_start();
+
+  // После пробуждения выполняем полный перезапуск (поведение как после deep sleep)
+  esp_restart();
 }
 
 static bool initDone = false; // флаг однократной инициализации адаптера
@@ -106,7 +115,7 @@ void loop()
     updateDisplay();
     if (deviceState == STATE_ACTIVE)
     {
-      sendCommandAndWait(buildCurrentPageMultiPid());
+      sendCurrentPageGrouped();
       lastPidPollTime = currentMillis;
     }
   }
@@ -187,12 +196,11 @@ void loop()
     if (currentMillis - lastPidPollTime >= PID_POLL_INTERVAL)
     {
       lastPidPollTime = currentMillis;
-      String dynamicMultiPid = buildCurrentPageMultiPid();
       // ===== DIAG: опрос реально идёт =====
-      Serial.printf("[POLL] t=%lu cmd='%s'\n",
-                    currentMillis, dynamicMultiPid.c_str());
+      Serial.printf("[POLL] t=%lu page='%s' (grouped)\n",
+                    currentMillis, displayPages[currentPage].label.c_str());
       // ====================================
-      sendCommandAndWait(dynamicMultiPid);
+      sendCurrentPageGrouped();
     }
     break;
   }

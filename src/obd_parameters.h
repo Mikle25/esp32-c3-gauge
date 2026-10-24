@@ -41,5 +41,5 @@ void initObdDatabase();
 OBDParameter* findParamByPid(uint16_t pid);
 void parseVLinkerResponse(String line);
 uint8_t hexToByte(char high, char low);
-String buildCurrentPageMultiPid();
+void sendCurrentPageGrouped();
 void updateDisplay();

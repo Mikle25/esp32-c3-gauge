@@ -1,5 +1,6 @@
 #include "obd_parameters.h"
 #include "b48_pid_data.h"
+#include "ble_manager.h"
 // #include "n55_pid_data.h"
 
 OBDParameter dbParams[B48_PID_DATA_DATA_COUNT];
@@ -46,13 +47,17 @@ uint8_t getDataLength(DataType dt)
 
 // ИСПРАВЛЕНО: Безопасное статическое объявление страниц через числовые PID
 DisplayPage displayPages[] = {
-    {"DRIVE", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},  // Speed & RPM
-    {"TEMPS", 2, {0x4300, 0x4402, 0x0000, 0x0000}},  // Coolant & Oil Temp & Intake air temp 0x580F,
-    {"BOOST", 2, {0x4205, 0x4AB0, 0x0000, 0x0000}},  // Boost Actual & Boost Target & MAF 0x5818
-    {"LAMBDA", 2, {0x5889, 0x5807, 0x0000}},         // LAMBDA ACT & LAMBDA ADAPT B1 & RAIL ACT FLT
-    {"AT 8HP", 2, {0x5881, 0x4650, 0x0000, 0x0000}}, // Transmission
-    {"BATTERY STA", 3, {0x5853, 0x5854}},    // Voltage 0x583C
-    {"FUEL/OIL LEVEL", 2, {0x583B, 0x442C, 0x0000}}, // Fuel Level and Oil Level
+    {"RPM/SPEED", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},          // Speed & RPM
+    {"T COOL/OIL/IAT", 3, {0x4300, 0x4402, 0x580F, 0x0000}}, // Coolant & Oil Temp & Intake air temp,
+    {"BOOST ACT/TARG", 2, {0x4205, 0x4AB0, 0x0000, 0x0000}},              // Boost Actual & Boost Target & MAF 0x5818
+    {"LAMBDA", 2, {0x5889, 0x5807, 0x0000}},                     // LAMBDA ACT & LAMBDA ADAPT B1 & RAIL ACT FLT
+    {"8HP GEAR/TEMP", 2, {0x5881, 0x4650, 0x0000, 0x0000}},      // Transmission
+    {"BATTERY STA", 3, {
+                           0x5853,
+                           0x583C,
+                           0x5854,
+                       }},                           // Voltage 0x583C
+    {"LEVEL FUEL/OIL ", 2, {0x583B, 0x442C, 0x0000}}, // Fuel Level and Oil Level
                                                      // {"TEST MISSFIRE", 1, {0x4B30, 0x0000, 0x0000}}, //1+, 2-, 3+, 4-
 };
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
@@ -86,26 +91,55 @@ void initObdDatabase()
   }
 }
 
-String buildCurrentPageMultiPid()
+// ============================================================
+//  ГРУППИРОВКА PID: vLinker не обрабатывает запросы с 3-4
+//  параметрами, поэтому страница разбивается на группы максимум
+//  по 2 PID, которые отправляются последовательно. Парсер response
+//  опирается на последнюю отправленную группу (currentGroup*).
+// ============================================================
+static uint16_t currentGroupPids[2] = {0x0000, 0x0000};
+static uint8_t currentGroupCount = 0;
+
+void sendCurrentPageGrouped()
 {
   DisplayPage page = displayPages[currentPage];
-  String req = "22";
 
-  for (uint8_t i = 0; i < page.paramCount; i++)
+  // Собираем только реальные (ненулевые) PID страницы
+  uint16_t pagePidList[4];
+  uint8_t pagePidCount = 0;
+  for (uint8_t i = 0; i < page.paramCount && i < 4; i++)
   {
     if (page.paramPids[i] != 0x0000)
-    {
-      char buf[8];
-      snprintf(buf, sizeof(buf), "%04X", page.paramPids[i]);
-      req += buf;
-    }
+      pagePidList[pagePidCount++] = page.paramPids[i];
   }
 
-  // ===== DIAG: что именно уходит в шину =====
-  Serial.printf("[REQ] page='%s' len=%d req='%s'\n",
-                page.label.c_str(), req.length(), req.c_str());
-  // ==========================================
-  return req;
+  // Шлём группами по 2 PID: 3 параметра -> [p1,p2] затем [p3],
+  // 4 параметра -> [p1,p2] затем [p3,p4].
+  for (uint8_t start = 0; start < pagePidCount; start += 2)
+  {
+    currentGroupPids[0] = 0x0000;
+    currentGroupPids[1] = 0x0000;
+    currentGroupCount = 0;
+
+    String req = "22";
+    for (uint8_t g = 0; g < 2 && (start + g) < pagePidCount; g++)
+    {
+      uint16_t pid = pagePidList[start + g];
+      currentGroupPids[g] = pid;
+      currentGroupCount++;
+
+      char buf[8];
+      snprintf(buf, sizeof(buf), "%04X", pid);
+      req += buf;
+    }
+
+    // ===== DIAG: что именно уходит в шину =====
+    Serial.printf("[REQ] page='%s' grp=%d len=%d req='%s'\n",
+                  page.label.c_str(), start / 2, req.length(), req.c_str());
+    // ==========================================
+
+    sendCommandAndWait(req);
+  }
 }
 
 float executeConversionFormula(int32_t raw, OBDParameter *param)
@@ -119,12 +153,11 @@ float executeConversionFormula(int32_t raw, OBDParameter *param)
 
 void parseVLinkerResponse(String line)
 {
-  DisplayPage page = displayPages[currentPage];
   String serviceMarker = "62";
 
   // ===== DIAG: полный дамп входа парсера =====
-  Serial.printf("[PARSE IN] page='%s' len=%d line='%s'\n",
-                page.label.c_str(), line.length(), line.c_str());
+  Serial.printf("[PARSE IN] grp=%d len=%d line='%s'\n",
+                currentGroupCount, line.length(), line.c_str());
   // ============================================
 
   int startIdx = line.indexOf(serviceMarker);
@@ -137,12 +170,9 @@ void parseVLinkerResponse(String line)
   int currentPos = startIdx + serviceMarker.length();
   bool updated = false;
 
-  for (uint8_t i = 0; i < page.paramCount; i++)
+  for (uint8_t i = 0; i < currentGroupCount; i++)
   {
-    if (page.paramPids[i] == 0x0000)
-      continue;
-
-    OBDParameter *param = findParamByPid(page.paramPids[i]);
+    OBDParameter *param = findParamByPid(currentGroupPids[i]);
     if (param == nullptr)
       continue;
 
