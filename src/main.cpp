@@ -33,7 +33,7 @@ void goToSleep()
   display.display();
   ledOff();
   delay(2000);
-  esp_deep_sleep_enable_gpio_wakeup(1ULL << GPIO_NUM_4, ESP_GPIO_WAKEUP_GPIO_HIGH);
+  esp_deep_sleep_enable_gpio_wakeup(1ULL << TOUCH_BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_HIGH);
   esp_deep_sleep_start();
 }
 
@@ -59,7 +59,7 @@ void setup()
   WiFi.mode(WIFI_OFF);
 
   // Инициализируем базу данных в ОЗУ в первую очередь!
-  initObdDatabase(); 
+  initObdDatabase();
 
   initDisplay();
   showBootLogo(); // Показывает логотип на 2 секунды
@@ -98,6 +98,11 @@ void loop()
   if (pageChanged)
   {
     pageChanged = false;
+    // ===== DIAG: смена страницы =====
+    Serial.printf("\n[PAGE] -> %d ('%s') state=%d\n",
+                  currentPage, displayPages[currentPage].label.c_str(),
+                  (int)deviceState);
+    // ================================
     updateDisplay();
     if (deviceState == STATE_ACTIVE)
     {
@@ -183,6 +188,10 @@ void loop()
     {
       lastPidPollTime = currentMillis;
       String dynamicMultiPid = buildCurrentPageMultiPid();
+      // ===== DIAG: опрос реально идёт =====
+      Serial.printf("[POLL] t=%lu cmd='%s'\n",
+                    currentMillis, dynamicMultiPid.c_str());
+      // ====================================
       sendCommandAndWait(dynamicMultiPid);
     }
     break;

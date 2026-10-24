@@ -10,7 +10,7 @@
 #define I2C_SCL        6
 
 // Периферия (Кнопка и LED)
-#define TOUCH_BUTTON_PIN 4
+#define TOUCH_BUTTON_PIN 7
 #define LED_PIN          8    
 #define LED_ACTIVE_LOW   1    
 
@@ -25,7 +25,7 @@
 const unsigned long debounceDelay = 300;             
 const unsigned long PID_POLL_INTERVAL = 40;       // ИСПРАВЛЕНО: Опрашивать шину каждые 40 мс (это ~25 кадров в секунду!)
 const unsigned long TESTER_PRESENT_INTERVAL = 4000; // ИСПРАВЛЕНО: Увеличили до 4 сек, чтобы реже перебивать поток оборотов пакетом 3E00
-const unsigned long ACTIVE_SLEEP_TIMEOUT_MS = 600000; // 10 минут бездействия → сон
+const unsigned long ACTIVE_SLEEP_TIMEOUT_MS = 1800000; // 30 минут бездействия → сон
 
 
 #define BLE_ADVERTISE_UUID "18F0"

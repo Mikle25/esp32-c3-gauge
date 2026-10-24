@@ -13,8 +13,8 @@ enum DataType {
 
 struct OBDParameter {
     uint16_t pid;
-    String   label;
-    String   units;
+    const char* label;
+    const char* units;
     DataType dataType;
     float    multiply;
     float    divide;

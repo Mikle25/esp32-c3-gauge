@@ -48,6 +48,10 @@ static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t l
         {
             if (vLinkerBuffer.length() > 0)
             {
+                // ===== DIAG: сырой ответ ДО какой-либо обработки =====
+                Serial.printf("[RAW] len=%d '%s'\n",
+                              vLinkerBuffer.length(), vLinkerBuffer.c_str());
+                // =====================================================
                 vLinkerBuffer.replace(" ", "");
                 vLinkerBuffer.trim();
                 vLinkerBuffer.replace("0:", "");
@@ -57,6 +61,9 @@ static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t l
 
                 lastVLinkerLine = vLinkerBuffer;
                 vLinkerRxLog += vLinkerBuffer + "\n";
+
+                Serial.printf("[RX] len=%d raw='%s'\n", vLinkerBuffer.length(), vLinkerBuffer.c_str());
+
                 parseVLinkerResponse(vLinkerBuffer);
                 vLinkerBuffer = "";
             }
@@ -81,6 +88,7 @@ class MyClientCallback : public BLEClientCallbacks
         connected = false;
         doConnect = false;
         myDevice = nullptr;
+        pRemoteCharacteristic = nullptr;
         commandReady = false;
         vLinkerBuffer = "";
         Serial.println("[BLE]: device disconnected");
@@ -300,42 +308,58 @@ bool sendCommandAndWait(const String &cmd, int timeoutMs)
     unsigned long start = millis();
     while (!commandReady && (millis() - start < timeoutMs))
         delay(1);
+    Serial.printf("[TX '%s'] ready=%d raw='%s'\n", cmd.c_str(), vLinkerRxLog.c_str());
     return commandReady;
 }
 
 bool initVLinkerAdapter()
 {
+    if (!connected || pRemoteCharacteristic == nullptr)
+    {
+        Serial.println("[INIT] FAILED: not connected or no characteristic");
+        return false;
+    }
     Serial.println("\n[INIT] === Конфигурация vLinker под блок DME (0x12) ===");
     commandReady = false;
     String rst = "AT Z\r";
     pRemoteCharacteristic->writeValue((uint8_t *)rst.c_str(), rst.length(), false);
     delay(1000);
 
-    sendCommandAndWait("AT E0");
+    // ===== DIAG: лямбда для логирования AT-команд =====
+    auto atLog = [](const String &c)
+    {
+        bool ok = sendCommandAndWait(c);
+        Serial.printf("[AT] %-18s -> ok=%d resp='%s'\n",
+                      c.c_str(), (int)ok, vLinkerRxLog.c_str());
+        return ok;
+    };
+    // ==================================================
+
+    atLog("AT E0");
     sendCommandAndWait("AT H0"); // Отключаем заголовки CAN CAN-ID (612F1)
 
     // ИСПРАВЛЕНО: Включаем автоформатирование ISO-TP, чтобы vLinker САМ убирал "0:" и "1:"
     // и выдавал ESP32 одну склеенную строку полезной нагрузки UDS!
-    sendCommandAndWait("AT CAF1");
+    atLog("AT CAF1");
 
-    sendCommandAndWait("AT S0"); // Пробелы выкл
-    sendCommandAndWait("AT L0"); // Переводы строк внутри ответа выкл
-    sendCommandAndWait("AT AT 1");
-    sendCommandAndWait("AT ST 32");
+    atLog("AT S0"); // Пробелы выкл
+    atLog("AT L0"); // Переводы строк внутри ответа выкл
+    atLog("AT AT 1");
+    atLog("AT ST 64");
 
-    sendCommandAndWait("AT PB C1 01");
-    sendCommandAndWait("AT SP B");
-    sendCommandAndWait("AT BI");
-    sendCommandAndWait("AT CM 600");
-    sendCommandAndWait("AT CRA 612");
-    sendCommandAndWait("AT SH 6F1");
-    sendCommandAndWait("AT CEA 12");
+    atLog("AT PB C1 01");
+    atLog("AT SP B");
+    atLog("AT BI");
+    atLog("AT CM 600");
+    atLog("AT CRA 612");
+    atLog("AT SH 6F1");
+    atLog("AT CEA 12");
 
-    sendCommandAndWait("AT FC SH 6F1");
-    sendCommandAndWait("AT FC SD 12300F02");
-    sendCommandAndWait("AT FC SM 1");
+    atLog("AT FC SH 6F1");
+    atLog("AT FC SD 12300F02");
+    atLog("AT FC SM 1");
 
-    if (sendCommandAndWait("1003") && vLinkerRxLog.indexOf("5003") != -1)
+    if (atLog("1003") && vLinkerRxLog.indexOf("5003") != -1)
     {
         Serial.println("[INIT] >>> СЕССИЯ 10 03 АКТИВИРОВАНА НА МОТОРЕ! <<<");
         return true;

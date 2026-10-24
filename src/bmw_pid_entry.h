@@ -16,6 +16,8 @@ typedef struct {
     double multiply;
     double divide;
     double add;
+    const char *label;
+    unsigned char decimals;
 } bmw_pid_entry;
 
 #ifdef __cplusplus
