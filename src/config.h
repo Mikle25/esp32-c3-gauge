@@ -22,7 +22,7 @@
 #define BLE_CONNECT_PAUSE_MS 2000
 #define RESCAN_DELAY_MS    15000
 
-const unsigned long debounceDelay = 300;             
+const unsigned long debounceDelay = 200;             
 const unsigned long PID_POLL_INTERVAL = 40;       // ИСПРАВЛЕНО: Опрашивать шину каждые 40 мс (это ~25 кадров в секунду!)
 const unsigned long TESTER_PRESENT_INTERVAL = 4000; // ИСПРАВЛЕНО: Увеличили до 4 сек, чтобы реже перебивать поток оборотов пакетом 3E00
 const unsigned long ACTIVE_SLEEP_TIMEOUT_MS = 1800000; // 30 минут бездействия → сон

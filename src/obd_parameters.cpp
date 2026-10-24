@@ -5,7 +5,7 @@
 OBDParameter dbParams[B48_PID_DATA_DATA_COUNT];
 const uint16_t totalParams = B48_PID_DATA_DATA_COUNT;
 
-const bmw_pid_entry *pid_data = b48_pid_data_data; 
+const bmw_pid_entry *pid_data = b48_pid_data_data;
 
 DataType parseDataTypeStr(const char *typeStr)
 {
@@ -46,15 +46,14 @@ uint8_t getDataLength(DataType dt)
 
 // ИСПРАВЛЕНО: Безопасное статическое объявление страниц через числовые PID
 DisplayPage displayPages[] = {
-    {"DRIVE", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},      // Speed & RPM 
-    {"TEMPS", 2, {0x4300, 0x4402, 0x0000, 0x0000}},      // Coolant & Oil Temp & Intake air temp 0x580F,
-    {"BOOST", 2, {0x4205, 0x4AB0, 0x0000, 0x0000}},      // Boost Actual & Boost Target & MAF 0x5818
-    {"LAMBDA", 2, {0x5889, 0x5807, 0x0000}},       // LAMBDA ACT & LAMBDA ADAPT B1 & RAIL ACT FLT
-    {"AT 8HP", 2, {0x5881, 0x4650, 0x0000, 0x0000}},     // Transmission
-    {"BATTERY STA", 2, {0x5853, 0x5852, 0x0000, 0x0000}}, // IBS Voltage & IBS Current
+    {"DRIVE", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},  // Speed & RPM
+    {"TEMPS", 2, {0x4300, 0x4402, 0x0000, 0x0000}},  // Coolant & Oil Temp & Intake air temp 0x580F,
+    {"BOOST", 2, {0x4205, 0x4AB0, 0x0000, 0x0000}},  // Boost Actual & Boost Target & MAF 0x5818
+    {"LAMBDA", 2, {0x5889, 0x5807, 0x0000}},         // LAMBDA ACT & LAMBDA ADAPT B1 & RAIL ACT FLT
+    {"AT 8HP", 2, {0x5881, 0x4650, 0x0000, 0x0000}}, // Transmission
+    {"BATTERY STA", 3, {0x5853, 0x5854}},    // Voltage 0x583C
     {"FUEL/OIL LEVEL", 2, {0x583B, 0x442C, 0x0000}}, // Fuel Level and Oil Level
-    {"TEST MISSFIRE 1", 1, {0x4B23, 0x0000, 0x0000}},
-    {"TEST MISSFIRE 2", 1, {0x4B24, 0x0000, 0x0000}}
+                                                     // {"TEST MISSFIRE", 1, {0x4B30, 0x0000, 0x0000}}, //1+, 2-, 3+, 4-
 };
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
 

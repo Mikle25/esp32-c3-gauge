@@ -203,6 +203,11 @@ static void drawRow(OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
     uint8_t labelY = y + (rowH - blockH) / 2;
     display.setCursor(2, labelY);
     display.print(line1);
+    if (p->units && p->units[0] != '\0')
+    {
+        display.setCursor(2 + textWidth(line1, 1) + 1, labelY);
+        display.print(p->units);
+    }
     if (lines == 2)
     {
         display.setCursor(2, labelY + 8);
@@ -227,8 +232,15 @@ static void drawLayout1(DisplayPage &page)
     // Метка параметра — аккуратно сверху по центру
     display.setTextSize(1);
     uint8_t lw = textWidth(p->label, 1);
-    display.setCursor((128 - lw) / 2, 15);
+    uint8_t uw = (p->units && p->units[0] != '\0') ? textWidth(p->units, 1) + 1 : 0;
+    uint8_t totalW = lw + uw;
+    display.setCursor((128 - totalW) / 2, 15);
     display.print(p->label);
+    if (p->units && p->units[0] != '\0')
+    {
+        display.setCursor((128 - totalW) / 2 + lw + 1, 15);
+        display.print(p->units);
+    }
 
     // Огромное значение ровно по центру оставшегося окна
     char buf[16];
@@ -298,6 +310,11 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         display.setCursor(2, 14);
         display.print(p1->label);
+        if (p1->units && p1->units[0] != '\0')
+        {
+            display.setCursor(2 + textWidth(p1->label, 1) + 1, 14);
+            display.print(p1->units);
+        }
 
         // Значение КРУПНОЕ (размер 2) по центру верхней зоны
         // Смещаем зону вниз на 8px (высота лейбла), чтобы значение не перекрывало текст
@@ -318,6 +335,11 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         display.setCursor(2, 40);
         display.print(p2->label);
+        if (p2->units && p2->units[0] != '\0')
+        {
+            display.setCursor(2 + textWidth(p2->label, 1) + 1, 40);
+            display.print(p2->units);
+        }
 
         // Крупное значение по центру нижнего левого квадрата
         printCentered(buf, 0, 38 + 6, 64, 20, 2);
@@ -332,6 +354,11 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         display.setCursor(66, 40);
         display.print(p3->label);
+        if (p3->units && p3->units[0] != '\0')
+        {
+            display.setCursor(66 + textWidth(p3->label, 1) + 1, 40);
+            display.print(p3->units);
+        }
 
         // Крупное значение по центру нижнего правого квадрата
         printCentered(buf, 64, 38 + 6, 64, 20, 2);
@@ -373,6 +400,12 @@ static void drawLayout4(DisplayPage &page)
         labelTmp[sizeof(labelTmp) - 1] = '\0';
         truncateToWidth(labelTmp, 1, 60); // Обрезаем по ширине ячейки
         display.print(labelTmp);
+
+        if (p->units && p->units[0] != '\0')
+        {
+            display.setCursor(xCell + 2 + textWidth(labelTmp, 1) + 1, yCell + 2);
+            display.print(p->units);
+        }
 
         // 2. Отрисовка КРУПНОГО значения (Размер 2).
         // Смещаем расчетную зону для центрирования на 8 пикселей вниз (yCell + 8)
