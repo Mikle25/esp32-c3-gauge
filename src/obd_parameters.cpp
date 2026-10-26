@@ -47,18 +47,18 @@ uint8_t getDataLength(DataType dt)
 
 // ИСПРАВЛЕНО: Безопасное статическое объявление страниц через числовые PID
 DisplayPage displayPages[] = {
-    {"RPM/SPEED", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},          // Speed & RPM
-    {"T COOL/OIL/IAT", 3, {0x4300, 0x4402, 0x580F, 0x0000}}, // Coolant & Oil Temp & Intake air temp,
-    {"BOOST ACT/TARG", 2, {0x4205, 0x4AB0, 0x0000, 0x0000}},              // Boost Actual & Boost Target & MAF 0x5818
-    {"LAMBDA", 2, {0x5889, 0x5807, 0x0000}},                     // LAMBDA ACT & LAMBDA ADAPT B1 & RAIL ACT FLT
-    {"8HP GEAR/TEMP", 2, {0x5881, 0x4650, 0x0000, 0x0000}},      // Transmission
+    {"RPM/SPEED", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},              // Speed & RPM
+    {"TEMPS COOL/OIL/8HP/IAT", 4, {0x4300, 0x5822, 0x4650, 0x580F}}, // Coolant & Oil Temp & Intake air temp,
+    {"BOOST ACT/TARG", 2, {0x4205, 0x4AB0, 0x0000, 0x0000}},         // Boost Actual & Boost Target & MAF 0x5818
+    {"LAMBDA ACT/LONG", 2, {0x5889, 0x5807, 0x0000}},                // LAMBDA ACT & LAMBDA ADAPT B1 & RAIL ACT FLT
+    {"MAF", 1, {0x5818, 0x0000, 0x0000}},                            // MAF
+    {"PRESSURE RAMP/OIL", 2, {0x58EF, 0x586F, 0x0000}},              // Rail Pressure Ramp/Oil Pressure
+    {"LEVEL FUEL/OIL ", 2, {0x583B, 0x442C, 0x0000}}, // Fuel Level and Oil Level
     {"BATTERY STA", 3, {
                            0x5853,
                            0x583C,
                            0x5854,
-                       }},                           // Voltage 0x583C
-    {"LEVEL FUEL/OIL ", 2, {0x583B, 0x442C, 0x0000}}, // Fuel Level and Oil Level
-                                                     // {"TEST MISSFIRE", 1, {0x4B30, 0x0000, 0x0000}}, //1+, 2-, 3+, 4-
+                       }}, // Voltage 0x583C
 };
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
 
@@ -252,9 +252,5 @@ void parseVLinkerResponse(String line)
                     currentPos + 1, altIdx);
       // ==========================================================
     }
-  }
-  if (updated)
-  {
-    updateDisplay();
   }
 }

@@ -133,6 +133,12 @@ void initBLEScanner()
 // ============================================================
 static unsigned long scanStartTime = 0;
 static bool scanActive = false;
+static volatile bool scanComplete = false;
+
+static void onScanComplete(BLEScanResults results)
+{
+    scanComplete = true;
+}
 
 void restartScan()
 {
@@ -157,8 +163,9 @@ void restartScan()
     connected = false;
     doConnect = false;
 
+    scanComplete = false;
     BLEScan *pBLEScan = BLEDevice::getScan();
-    pBLEScan->start(SCAN_TIME_SECONDS, false);
+    pBLEScan->start(SCAN_TIME_SECONDS, onScanComplete, false);
     scanStartTime = millis();
     scanActive = true;
     Serial.println("[BLE]: scanning...");
@@ -174,11 +181,18 @@ bool isScanComplete()
         scanActive = false;
         return true;
     }
-    // Таймаут
+    // Скан завершён самой библиотекой (колбэк onScanComplete)
+    if (scanComplete)
+    {
+        scanActive = false;
+        return true;
+    }
+    // Запасной таймаут на случай, если колбэк не пришёл
     if (millis() - scanStartTime >= (SCAN_TIME_SECONDS * 1000UL))
     {
         BLEDevice::getScan()->stop();
         scanActive = false;
+        scanComplete = true;
         return true;
     }
     return false;
@@ -250,6 +264,7 @@ static bool doSingleConnect()
     connected = true;
     commandReady = true;
     vLinkerBuffer = "";
+    delay(200); // даём соединению стабилизироваться перед инициализацией
     Serial.println("[CONNECT] >>> SUCCESS! <<<");
     return true;
 }
@@ -320,10 +335,11 @@ bool initVLinkerAdapter()
         return false;
     }
     Serial.println("\n[INIT] === Конфигурация vLinker под блок DME (0x12) ===");
+
+    // НЕ отправляем "AT Z" (полный ресет) по BLE: на адаптерах vLinker/ELM327
+    // это сбрасывает BLE-модуль и разрывает соединение, после чего все последующие
+    // AT-команды мгновенно проваливаются и инициализация срывается в WAIT_RESCAN.
     commandReady = false;
-    String rst = "AT Z\r";
-    pRemoteCharacteristic->writeValue((uint8_t *)rst.c_str(), rst.length(), false);
-    delay(1000);
 
     // ===== DIAG: лямбда для логирования AT-команд =====
     auto atLog = [](const String &c)

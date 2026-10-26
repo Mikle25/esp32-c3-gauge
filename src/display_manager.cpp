@@ -68,6 +68,12 @@ static const unsigned char *getStatusIcon()
     }
 }
 
+// --- состояние анимации заголовка ---
+static uint32_t scrollLastMs   = 0;
+static uint16_t scrollOffset   = 0;
+static uint8_t  scrollPage     = 0xFF;
+static const uint32_t SCROLL_PERIOD_MS = 30;   // 1 px за 30 мс ≈ 33 px/s
+
 // Статус-бар (верхние 11 пикселей)
 static void drawStatusBar()
 {
@@ -77,14 +83,77 @@ static void drawStatusBar()
     const unsigned char *icon = getStatusIcon();
     display.drawBitmap(0, 0, icon, 8, 8, SSD1306_WHITE);
 
-    // Заголовок страницы
-    display.setCursor(12, 0);
-    display.print(displayPages[currentPage].label);
-
-    // Номер страницы (справа)
+    // Номер страницы (справа) — считаем заранее, чтобы знать ширину
     char pageBuf[8];
     snprintf(pageBuf, sizeof(pageBuf), "%d/%d", currentPage + 1, totalPages);
     uint8_t pw = textWidth(pageBuf, 1);
+
+    // Границы области заголовка
+    const uint8_t titleX     = 12;               // после иконки
+    const uint8_t titleRight = 128 - pw - 4;     // 2px отступ + запас
+    const uint8_t titleW     = (titleRight > titleX) ? (titleRight - titleX) : 0;
+
+    const String &label = displayPages[currentPage].label;
+    const uint8_t charW = 6;                     // ширина символа при size 1
+    const uint8_t labelW = label.length() * charW;
+
+    if (titleW == 0 || labelW <= titleW)
+    {
+        // Помещается — статично
+        display.setCursor(titleX, 0);
+        display.print(label);
+    }
+    else
+    {
+        // Карусель: label + "  •  " + label + "  •  " ...
+        const char *sep = "   ";            // '·' в кодировке дисплея
+        const uint8_t sepLen = 5;
+        const uint8_t sepW   = sepLen * charW;
+        const uint16_t fullW = (uint16_t)labelW + sepW;
+
+        // Скорость: 33 мс/пиксель ≈ 30 px/s
+        const uint16_t offset = (uint16_t)((millis() / 33) % fullW);
+
+        // Рисуем два периода, чтобы окно всегда было заполнено
+        const int16_t x1 = (int16_t)titleX - (int16_t)offset;
+        const int16_t x2 = x1 + fullW;
+
+        // Клипованный вывод строки, начиная с пикселя x
+        auto drawClipped = [&](const char *s, uint8_t len, int16_t x)
+        {
+            for (uint8_t i = 0; i < len; i++)
+            {
+                int16_t cx = x + (int16_t)i * charW;
+                if (cx + charW <= titleX) continue;   // левее окна
+                if (cx >= titleRight)     break;      // правее окна (дальше только хуже)
+                if (cx < 0 || cx > 127)   continue;   // за границей экрана
+                display.setCursor(cx, 0);
+                display.write(s[i]);
+            }
+        };
+
+        // То же для String
+        auto drawClippedStr = [&](const String &s, int16_t x)
+        {
+            const uint8_t n = s.length();
+            for (uint8_t i = 0; i < n; i++)
+            {
+                int16_t cx = x + (int16_t)i * charW;
+                if (cx + charW <= titleX) continue;
+                if (cx >= titleRight)     break;
+                if (cx < 0 || cx > 127)   continue;
+                display.setCursor(cx, 0);
+                display.write(s.charAt(i));
+            }
+        };
+
+        drawClippedStr(label, x1);
+        drawClipped(sep,   sepLen, x1 + labelW);
+        drawClippedStr(label, x2);
+        drawClipped(sep,   sepLen, x2 + labelW);
+    }
+
+    // Номер страницы (справа)
     display.setCursor(128 - pw - 2, 0);
     display.print(pageBuf);
 
@@ -167,7 +236,7 @@ static void drawLayout1(DisplayPage &page)
 static void drawLayout2(DisplayPage &page)
 {
     display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
-    const uint8_t rowH = 25;
+    const uint8_t rowH = 28;
 
     for (uint8_t i = 0; i < 2; i++)
     {
@@ -176,8 +245,11 @@ static void drawLayout2(DisplayPage &page)
         if (!p)
             continue;
 
-        if (i > 0)
+        if (i > 0) {
+            y -= 2; // Поднимаем вторую строку на 2 пикселя, чтобы линия была между строками
             display.drawLine(0, y, 128, y, SSD1306_WHITE);
+        }
+            
 
         drawRow(p, y, rowH, 2);
     }
@@ -205,7 +277,7 @@ static void drawLayout3(DisplayPage &page)
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor((128 - vw) / 2, 20);
+        display.setCursor((128 - vw) / 2, 18);
         display.print(buf);
     }
 

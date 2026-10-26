@@ -56,7 +56,7 @@ void setState(DeviceState newState)
   // Сбрасываем флаг init при новом цикле подключения
   if (newState == STATE_CONNECTING)
     initDone = false;
-  updateDisplay(); // перерисовка при смене состояния
+  // updateDisplay(); // перерисовка при смене состояния
 }
 
 void setup()
@@ -82,8 +82,12 @@ void setup()
   setState(STATE_SCANNING);
 }
 
+static unsigned long lastDisplayUpdate = 0;
+static const unsigned long DISPLAY_FRAME_MS = 33; // ~30 FPS
+
 void loop()
 {
+
   unsigned long currentMillis = millis();
 
   // === ОБЩИЕ ДЕЙСТВИЯ ДЛЯ ВСЕХ СОСТОЯНИЙ ===
@@ -103,6 +107,13 @@ void loop()
     }
   }
 
+  // Стабильная перерисовка для плавной анимации статус-бара
+  if (currentMillis - lastDisplayUpdate >= DISPLAY_FRAME_MS)
+  {
+    lastDisplayUpdate = currentMillis;
+    updateDisplay();
+  }
+
   // Обработка переключения страниц (работает всегда)
   if (pageChanged)
   {
@@ -112,7 +123,6 @@ void loop()
                   currentPage, displayPages[currentPage].label.c_str(),
                   (int)deviceState);
     // ================================
-    updateDisplay();
     if (deviceState == STATE_ACTIVE)
     {
       sendCurrentPageGrouped();
@@ -178,6 +188,14 @@ void loop()
 
   case STATE_ACTIVE:
   {
+    // Соединение оборвалось — переходим на новый цикл сканирования
+    if (!connected)
+    {
+      restartScan();
+      setState(STATE_SCANNING);
+      break;
+    }
+
     // Автосон: 5 минут без нажатий → deep sleep
     if (currentMillis - lastUserActivityTime >= ACTIVE_SLEEP_TIMEOUT_MS)
     {
