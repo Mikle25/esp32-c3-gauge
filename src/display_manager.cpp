@@ -11,6 +11,13 @@ extern DeviceState deviceState;
 extern volatile uint8_t currentPage;
 extern volatile boolean connected;
 
+// === ДОБАВЛЕНО: состояние анимации заголовка статус-бара ===
+static uint32_t scrollLastMs = 0;
+static uint16_t scrollOffset = 0;
+static uint8_t scrollPage = 0xFF;
+static const uint32_t SCROLL_PERIOD_MS = 30; // 1 px за 30 мс ≈ 33 px/s
+// ==========================================================
+
 void initDisplay()
 {
     Wire.begin(I2C_SDA, I2C_SCL);
@@ -34,14 +41,12 @@ void showBootLogo()
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
 
-    // "BMW" крупно по центру
     display.setTextSize(3);
     const char *logo = "BMW";
     uint8_t lw = textWidth(logo, 3);
     display.setCursor((128 - lw) / 2, 18);
     display.print(logo);
 
-    // Подпись снизу
     display.setTextSize(1);
     display.setCursor(0, 50);
     display.print("  GAUGE v2.0");
@@ -68,12 +73,6 @@ static const unsigned char *getStatusIcon()
     }
 }
 
-// --- состояние анимации заголовка ---
-static uint32_t scrollLastMs   = 0;
-static uint16_t scrollOffset   = 0;
-static uint8_t  scrollPage     = 0xFF;
-static const uint32_t SCROLL_PERIOD_MS = 30;   // 1 px за 30 мс ≈ 33 px/s
-
 // Статус-бар (верхние 11 пикселей)
 static void drawStatusBar()
 {
@@ -89,12 +88,12 @@ static void drawStatusBar()
     uint8_t pw = textWidth(pageBuf, 1);
 
     // Границы области заголовка
-    const uint8_t titleX     = 12;               // после иконки
-    const uint8_t titleRight = 128 - pw - 4;     // 2px отступ + запас
-    const uint8_t titleW     = (titleRight > titleX) ? (titleRight - titleX) : 0;
+    const uint8_t titleX = 12;               // после иконки
+    const uint8_t titleRight = 128 - pw - 4; // 2px отступ + запас
+    const uint8_t titleW = (titleRight > titleX) ? (titleRight - titleX) : 0;
 
     const String &label = displayPages[currentPage].label;
-    const uint8_t charW = 6;                     // ширина символа при size 1
+    const uint8_t charW = 6; // ширина символа при size 1
     const uint8_t labelW = label.length() * charW;
 
     if (titleW == 0 || labelW <= titleW)
@@ -102,21 +101,43 @@ static void drawStatusBar()
         // Помещается — статично
         display.setCursor(titleX, 0);
         display.print(label);
+
+        // === ДОБАВЛЕНО: сброс анимации, чтобы при переходе
+        //     с длинной метки на короткую карусель начиналась с нуля ===
+        scrollPage = 0xFF;
+        scrollOffset = 0;
+        // ================================================================
     }
     else
     {
-        // Карусель: label + "  •  " + label + "  •  " ...
-        const char *sep = "   ";            // '·' в кодировке дисплея
+        // Карусель: label + "  ·  " + label + "  ·  " ...
+        const char *sep = "   "; // '·' в кодировке дисплея
         const uint8_t sepLen = 5;
-        const uint8_t sepW   = sepLen * charW;
+        const uint8_t sepW = sepLen * charW;
         const uint16_t fullW = (uint16_t)labelW + sepW;
 
-        // Скорость: 33 мс/пиксель ≈ 30 px/s
-        const uint16_t offset = (uint16_t)((millis() / 33) % fullW);
+        // === ИЗМЕНЕНО: плавная анимация с накоплением шагов ===
+        const uint32_t now = millis();
 
-        // Рисуем два периода, чтобы окно всегда было заполнено
-        const int16_t x1 = (int16_t)titleX - (int16_t)offset;
+        // Сброс при смене страницы
+        if (scrollPage != currentPage)
+        {
+            scrollPage = currentPage;
+            scrollOffset = 0;
+            scrollLastMs = now;
+        }
+
+        // Накопление шагов — не теряем скорость при редких кадрах
+        if (now - scrollLastMs >= SCROLL_PERIOD_MS)
+        {
+            uint32_t steps = (now - scrollLastMs) / SCROLL_PERIOD_MS;
+            scrollLastMs += steps * SCROLL_PERIOD_MS;
+            scrollOffset = (uint16_t)((scrollOffset + steps) % fullW);
+        }
+
+        const int16_t x1 = (int16_t)titleX - (int16_t)scrollOffset;
         const int16_t x2 = x1 + fullW;
+        // ========================================================
 
         // Клипованный вывод строки, начиная с пикселя x
         auto drawClipped = [&](const char *s, uint8_t len, int16_t x)
@@ -124,9 +145,12 @@ static void drawStatusBar()
             for (uint8_t i = 0; i < len; i++)
             {
                 int16_t cx = x + (int16_t)i * charW;
-                if (cx + charW <= titleX) continue;   // левее окна
-                if (cx >= titleRight)     break;      // правее окна (дальше только хуже)
-                if (cx < 0 || cx > 127)   continue;   // за границей экрана
+                if (cx + charW <= titleX)
+                    continue; // левее окна
+                if (cx >= titleRight)
+                    break; // правее окна — дальше не рисуем
+                if (cx < 0 || cx > 127)
+                    continue; // за границей экрана
                 display.setCursor(cx, 0);
                 display.write(s[i]);
             }
@@ -139,18 +163,21 @@ static void drawStatusBar()
             for (uint8_t i = 0; i < n; i++)
             {
                 int16_t cx = x + (int16_t)i * charW;
-                if (cx + charW <= titleX) continue;
-                if (cx >= titleRight)     break;
-                if (cx < 0 || cx > 127)   continue;
+                if (cx + charW <= titleX)
+                    continue;
+                if (cx >= titleRight)
+                    break;
+                if (cx < 0 || cx > 127)
+                    continue;
                 display.setCursor(cx, 0);
                 display.write(s.charAt(i));
             }
         };
 
         drawClippedStr(label, x1);
-        drawClipped(sep,   sepLen, x1 + labelW);
+        drawClipped(sep, sepLen, x1 + labelW);
         drawClippedStr(label, x2);
-        drawClipped(sep,   sepLen, x2 + labelW);
+        drawClipped(sep, sepLen, x2 + labelW);
     }
 
     // Номер страницы (справа)
@@ -182,20 +209,34 @@ static void drawRow(OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
 
     uint8_t valueW = textWidth(buf, valueSize);
 
-    // Единицы измерения — по левому краю, стандартным шрифтом.
-    if (p->units && p->units[0] != '\0')
-    {
-        display.setTextSize(1);
-        display.setCursor(2, y + 8);
-        display.print(p->units);
-    }
+    bool hasUnits = (p->units && p->units[0] != '\0');
 
-    // Значение — по правому краю.
     display.setTextSize(valueSize);
     uint8_t valueH = (valueSize == 2) ? 16 : 8;
     uint8_t valueY = y + (rowH - valueH) / 2;
-    display.setCursor(128 - valueW - 2, valueY);
-    display.print(buf);
+
+    if (!hasUnits)
+    {
+        // Совсем пусто — только значение по центру
+        display.setCursor((128 - valueW) / 2, valueY);
+        display.print(buf);
+    }
+    else
+    {
+        // Левая часть: units (или label, если units нет)
+        const char *leftText = hasUnits ? p->units : p->label;
+        if (leftText && leftText[0] != '\0')
+        {
+            display.setTextSize(1);
+            display.setCursor(2, y + 8);
+            display.print(leftText);
+        }
+
+        // Значение справа
+        display.setTextSize(valueSize);
+        display.setCursor(128 - valueW - 2, valueY);
+        display.print(buf);
+    }
 }
 
 // Layout 1: один параметр с крупным значением
@@ -206,24 +247,10 @@ static void drawLayout1(DisplayPage &page)
     if (!p)
         return;
 
-    // Лейбл + units стандартным шрифтом сверху по центру
     display.setTextSize(1);
-    uint8_t lw = textWidth(p->label, 1);
-    uint8_t uw = (p->units && p->units[0] != '\0') ? textWidth(p->units, 1) + 1 : 0;
-    uint8_t totalW = lw + uw;
-    uint8_t x0 = (128 - totalW) / 2;
-    if (x0 > 126)
-        x0 = 2;
+    display.setCursor(2, 15);
+    display.print(p->units);
 
-    display.setCursor(x0, 15);
-    display.print(p->label);
-    if (p->units && p->units[0] != '\0')
-    {
-        display.setCursor(x0 + lw + 1, 15);
-        display.print(p->units);
-    }
-
-    // Крупное значение по центру
     char buf[16];
     formatValue(buf, sizeof(buf), p);
     display.setTextSize(4);
@@ -236,7 +263,7 @@ static void drawLayout1(DisplayPage &page)
 static void drawLayout2(DisplayPage &page)
 {
     display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
-    const uint8_t rowH = 28;
+    const uint8_t rowH = 30;
 
     for (uint8_t i = 0; i < 2; i++)
     {
@@ -245,11 +272,11 @@ static void drawLayout2(DisplayPage &page)
         if (!p)
             continue;
 
-        if (i > 0) {
-            y -= 2; // Поднимаем вторую строку на 2 пикселя, чтобы линия была между строками
+        if (i > 0)
+        {
+            y -= 3;
             display.drawLine(0, y, 128, y, SSD1306_WHITE);
         }
-            
 
         drawRow(p, y, rowH, 2);
     }
@@ -262,7 +289,6 @@ static void drawLayout3(DisplayPage &page)
 
     char buf[16];
 
-    // 1-й параметр (верхняя половина: 128x26)
     OBDParameter *p1 = findParamByPid(page.paramPids[0]);
     if (p1)
     {
@@ -281,10 +307,9 @@ static void drawLayout3(DisplayPage &page)
         display.print(buf);
     }
 
-    display.drawLine(0, 38, 128, 38, SSD1306_WHITE); // Горизонтальный разделитель
-    display.drawLine(64, 38, 64, 64, SSD1306_WHITE); // Вертикальный разделитель снизу
+    display.drawLine(0, 38, 128, 38, SSD1306_WHITE);
+    display.drawLine(64, 38, 64, 64, SSD1306_WHITE);
 
-    // 2-й параметр (слева внизу: 64x26)
     OBDParameter *p2 = findParamByPid(page.paramPids[1]);
     if (p2)
     {
@@ -303,7 +328,6 @@ static void drawLayout3(DisplayPage &page)
         display.print(buf);
     }
 
-    // 3-й параметр (справа внизу: 64x26)
     OBDParameter *p3 = findParamByPid(page.paramPids[2]);
     if (p3)
     {
@@ -318,7 +342,7 @@ static void drawLayout3(DisplayPage &page)
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor(64 + (64 - vw) / 2, 46);
+        display.setCursor(68 + (68 - vw) / 2, 46);
         display.print(buf);
     }
 }
@@ -328,8 +352,8 @@ static void drawLayout4(DisplayPage &page)
 {
     display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
 
-    display.drawLine(64, 12, 64, 64, SSD1306_WHITE); // Вертикальная
-    display.drawLine(0, 38, 128, 38, SSD1306_WHITE); // Горизонтальная
+    display.drawLine(64, 12, 64, 64, SSD1306_WHITE);
+    display.drawLine(0, 38, 128, 38, SSD1306_WHITE);
 
     char buf[16];
 
@@ -345,9 +369,8 @@ static void drawLayout4(DisplayPage &page)
         uint8_t row = i / 2;
 
         uint16_t xCell = col * 64;
-        uint16_t yCell = (row == 0) ? 12 : 38;
+        uint16_t yCell = (row == 0) ? 8 : 38;
 
-        // Единицы измерения в левом верхнем углу ячейки.
         display.setTextSize(1);
         if (p->units && p->units[0] != '\0')
         {
@@ -356,10 +379,9 @@ static void drawLayout4(DisplayPage &page)
             display.print(p->units);
         }
 
-        // Значение: по горизонтали по центру ячейки, ниже центра по вертикали.
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor(xCell + (64 - vw) / 2, yCell + 8);
+        display.setCursor(xCell + (75 - vw) / 2, yCell + 8);
         display.print(buf);
     }
 }

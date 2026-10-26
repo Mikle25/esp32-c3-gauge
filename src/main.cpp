@@ -123,6 +123,7 @@ void loop()
                   currentPage, displayPages[currentPage].label.c_str(),
                   (int)deviceState);
     // ================================
+
     if (deviceState == STATE_ACTIVE)
     {
       sendCurrentPageGrouped();
