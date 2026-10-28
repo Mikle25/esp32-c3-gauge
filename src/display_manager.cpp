@@ -49,7 +49,7 @@ void showBootLogo()
 
     display.setTextSize(1);
     display.setCursor(0, 50);
-    display.print("  GAUGE v2.0");
+    display.print("  Performance");
 
     display.display();
     delay(2000);
@@ -228,7 +228,7 @@ static void drawRow(OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
         if (leftText && leftText[0] != '\0')
         {
             display.setTextSize(1);
-            display.setCursor(2, y + 8);
+            display.setCursor(2, y + 9);
             display.print(leftText);
         }
 
@@ -267,7 +267,7 @@ static void drawLayout2(DisplayPage &page)
 
     for (uint8_t i = 0; i < 2; i++)
     {
-        uint8_t y = 12 + i * rowH;
+        uint8_t y = 10 + i * rowH;
         OBDParameter *p = findParamByPid(page.paramPids[i]);
         if (!p)
             continue;
@@ -297,7 +297,7 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         if (p1->units && p1->units[0] != '\0')
         {
-            display.setCursor(2, 15);
+            display.setCursor(2, 12);
             display.print(p1->units);
         }
 
@@ -307,8 +307,8 @@ static void drawLayout3(DisplayPage &page)
         display.print(buf);
     }
 
-    display.drawLine(0, 38, 128, 38, SSD1306_WHITE);
-    display.drawLine(64, 38, 64, 64, SSD1306_WHITE);
+    display.drawLine(0, 34, 128, 34, SSD1306_WHITE);
+    display.drawLine(64, 34, 64, 64, SSD1306_WHITE);
 
     OBDParameter *p2 = findParamByPid(page.paramPids[1]);
     if (p2)
@@ -318,13 +318,13 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         if (p2->units && p2->units[0] != '\0')
         {
-            display.setCursor(2, 42);
+            display.setCursor(2, 37);
             display.print(p2->units);
         }
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor((64 - vw) / 2, 46);
+        display.setCursor((66 - vw) / 2, 50);
         display.print(buf);
     }
 
@@ -336,13 +336,13 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         if (p3->units && p3->units[0] != '\0')
         {
-            display.setCursor(66, 42);
+            display.setCursor(66, 37);
             display.print(p3->units);
         }
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor(68 + (68 - vw) / 2, 46);
+        display.setCursor(68 + (68 - vw) / 2, 50);
         display.print(buf);
     }
 }
@@ -381,7 +381,7 @@ static void drawLayout4(DisplayPage &page)
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor(xCell + (75 - vw) / 2, yCell + 8);
+        display.setCursor(xCell + (77 - vw) / 2, yCell + 12);
         display.print(buf);
     }
 }
