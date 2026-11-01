@@ -16,18 +16,22 @@ static BLEClient *pClient = nullptr;
 String vLinkerBuffer = "";
 String vLinkerRxLog = "";
 String lastVLinkerLine = "";
+
+// === ИСПРАВЛЕНО: commandReady теперь объявлен extern в ble_manager.h,
+// а определён здесь. Это позволяет obd_parameters.cpp сбрасывать его
+// перед отправкой PID-запроса. ===
 volatile bool commandReady = false;
+// ==============================================================================
+
+extern void onPollResponseReceived();
 
 uint8_t hexToByte(char high, char low)
 {
     auto toNibble = [](char c) -> uint8_t
     {
-        if (c >= '0' && c <= '9')
-            return c - '0';
-        if (c >= 'A' && c <= 'F')
-            return c - 'A' + 10;
-        if (c >= 'a' && c <= 'f')
-            return c - 'a' + 10;
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
         return 0;
     };
     return (toNibble(high) << 4) | toNibble(low);
@@ -35,9 +39,6 @@ uint8_t hexToByte(char high, char low)
 
 void parseVLinkerResponse(String line);
 
-// ============================================================
-//  NOTIFY CALLBACK: приём данных от vLinker
-// ============================================================
 static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t length, bool isNotify)
 {
     for (size_t i = 0; i < length; i++)
@@ -48,10 +49,6 @@ static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t l
         {
             if (vLinkerBuffer.length() > 0)
             {
-                // ===== DIAG: сырой ответ ДО какой-либо обработки =====
-                Serial.printf("[RAW] len=%d '%s'\n",
-                              vLinkerBuffer.length(), vLinkerBuffer.c_str());
-                // =====================================================
                 vLinkerBuffer.replace(" ", "");
                 vLinkerBuffer.trim();
                 vLinkerBuffer.replace("0:", "");
@@ -62,10 +59,10 @@ static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t l
                 lastVLinkerLine = vLinkerBuffer;
                 vLinkerRxLog += vLinkerBuffer + "\n";
 
-                Serial.printf("[RX] len=%d raw='%s'\n", vLinkerBuffer.length(), vLinkerBuffer.c_str());
-
                 parseVLinkerResponse(vLinkerBuffer);
                 vLinkerBuffer = "";
+
+                onPollResponseReceived();
             }
             commandReady = true;
         }
@@ -77,9 +74,6 @@ static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t l
     }
 }
 
-// ============================================================
-//  CLIENT CALLBACK: реакция на дисконнект
-// ============================================================
 class MyClientCallback : public BLEClientCallbacks
 {
     void onConnect(BLEClient *c) {}
@@ -95,9 +89,6 @@ class MyClientCallback : public BLEClientCallbacks
     }
 };
 
-// ============================================================
-//  SCAN CALLBACK: поиск vLinker по advertise UUID (18F0)
-// ============================================================
 class MyAdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
 {
     void onResult(BLEAdvertisedDevice adv)
@@ -105,8 +96,7 @@ class MyAdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
         if (adv.haveServiceUUID() && adv.getServiceUUID().equals(advertiseUUID))
         {
             BLEDevice::getScan()->stop();
-            if (myDevice != nullptr)
-                delete myDevice;
+            if (myDevice != nullptr) delete myDevice;
             myDevice = new BLEAdvertisedDevice(adv);
             doConnect = true;
             Serial.printf("[BLE SCAN] >>> vLinker found, RSSI=%d\n", adv.getRSSI());
@@ -114,9 +104,6 @@ class MyAdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
     }
 };
 
-// ============================================================
-//  ИНИЦИАЛИЗАЦИЯ BLE-СКАНЕРА
-// ============================================================
 void initBLEScanner()
 {
     BLEDevice::init("");
@@ -128,37 +115,17 @@ void initBLEScanner()
     pBLEScan->setActiveScan(true);
 }
 
-// ============================================================
-//  НЕБЛОКИРУЮЩИЙ СКАН
-// ============================================================
 static unsigned long scanStartTime = 0;
 static bool scanActive = false;
 static volatile bool scanComplete = false;
 
-static void onScanComplete(BLEScanResults results)
-{
-    scanComplete = true;
-}
+static void onScanComplete(BLEScanResults results) { scanComplete = true; }
 
 void restartScan()
 {
-    // Останавливаем предыдущий скан если активен
-    if (scanActive)
-    {
-        BLEDevice::getScan()->stop();
-        scanActive = false;
-    }
-    // Удаляем старые объекты
-    if (myDevice != nullptr)
-    {
-        delete myDevice;
-        myDevice = nullptr;
-    }
-    if (pClient != nullptr)
-    {
-        delete pClient;
-        pClient = nullptr;
-    }
+    if (scanActive) { BLEDevice::getScan()->stop(); scanActive = false; }
+    if (myDevice != nullptr) { delete myDevice; myDevice = nullptr; }
+    if (pClient != nullptr) { delete pClient; pClient = nullptr; }
     pRemoteCharacteristic = nullptr;
     connected = false;
     doConnect = false;
@@ -173,21 +140,9 @@ void restartScan()
 
 bool isScanComplete()
 {
-    if (!scanActive)
-        return true;
-    // vLinker найден колбэком — скан уже остановлен
-    if (doConnect)
-    {
-        scanActive = false;
-        return true;
-    }
-    // Скан завершён самой библиотекой (колбэк onScanComplete)
-    if (scanComplete)
-    {
-        scanActive = false;
-        return true;
-    }
-    // Запасной таймаут на случай, если колбэк не пришёл
+    if (!scanActive) return true;
+    if (doConnect) { scanActive = false; return true; }
+    if (scanComplete) { scanActive = false; return true; }
     if (millis() - scanStartTime >= (SCAN_TIME_SECONDS * 1000UL))
     {
         BLEDevice::getScan()->stop();
@@ -198,9 +153,6 @@ bool isScanComplete()
     return false;
 }
 
-// ============================================================
-//  НЕБЛОКИРУЮЩЕЕ ПОДКЛЮЧЕНИЕ
-// ============================================================
 static int connectAttempt = 0;
 static unsigned long connectPauseStart = 0;
 static bool connectInProgress = false;
@@ -217,12 +169,8 @@ bool startBLEConnect()
 
 static bool doSingleConnect()
 {
-    if (pClient != nullptr)
-    {
-        pClient->disconnect();
-        delete pClient;
-        pClient = nullptr;
-    }
+    if (pClient != nullptr) { pClient->disconnect(); delete pClient; pClient = nullptr; }
+
     Serial.println("[CONNECT] Creating BLE client...");
     pClient = BLEDevice::createClient();
     pClient->setClientCallbacks(new MyClientCallback());
@@ -241,7 +189,6 @@ static bool doSingleConnect()
         pClient->disconnect();
         return false;
     }
-    Serial.println("[CONNECT] Service found! Getting characteristic...");
 
     pRemoteCharacteristic = pRemoteService->getCharacteristic(targetCharUUID);
     if (pRemoteCharacteristic == nullptr)
@@ -250,7 +197,6 @@ static bool doSingleConnect()
         pClient->disconnect();
         return false;
     }
-    Serial.println("[CONNECT] Characteristic found! Registering notify...");
 
     if (pRemoteCharacteristic->canNotify())
     {
@@ -264,20 +210,18 @@ static bool doSingleConnect()
     connected = true;
     commandReady = true;
     vLinkerBuffer = "";
-    delay(200); // даём соединению стабилизироваться перед инициализацией
+    delay(200);
     Serial.println("[CONNECT] >>> SUCCESS! <<<");
     return true;
 }
 
 bool processConnectAttempts()
 {
-    if (!connectInProgress)
-        return false;
+    if (!connectInProgress) return false;
 
     if (connectPauseStart > 0)
     {
-        if (millis() - connectPauseStart < BLE_CONNECT_PAUSE_MS)
-            return true;
+        if (millis() - connectPauseStart < BLE_CONNECT_PAUSE_MS) return true;
         connectPauseStart = 0;
     }
 
@@ -302,18 +246,11 @@ bool processConnectAttempts()
     return true;
 }
 
-bool getConnectResult()
-{
-    return connectResult;
-}
+bool getConnectResult() { return connectResult; }
 
-// ============================================================
-//  ОТПРАВКА КОМАНД И ИНИЦИАЛИЗАЦИЯ АДАПТЕРА
-// ============================================================
 bool sendCommandAndWait(const String &cmd, int timeoutMs)
 {
-    if (!connected || pRemoteCharacteristic == nullptr)
-        return false;
+    if (!connected || pRemoteCharacteristic == nullptr) return false;
     commandReady = false;
     vLinkerRxLog = "";
     String payload = cmd + "\r";
@@ -327,6 +264,13 @@ bool sendCommandAndWait(const String &cmd, int timeoutMs)
     return commandReady;
 }
 
+bool pRemoteCharacteristicWrite(const uint8_t *data, size_t len)
+{
+    if (!connected || pRemoteCharacteristic == nullptr) return false;
+    pRemoteCharacteristic->writeValue((uint8_t *)data, len, false);
+    return true;
+}
+
 bool initVLinkerAdapter()
 {
     if (!connected || pRemoteCharacteristic == nullptr)
@@ -336,12 +280,8 @@ bool initVLinkerAdapter()
     }
     Serial.println("\n[INIT] === Конфигурация vLinker под блок DME (0x12) ===");
 
-    // НЕ отправляем "AT Z" (полный ресет) по BLE: на адаптерах vLinker/ELM327
-    // это сбрасывает BLE-модуль и разрывает соединение, после чего все последующие
-    // AT-команды мгновенно проваливаются и инициализация срывается в WAIT_RESCAN.
     commandReady = false;
 
-    // ===== DIAG: лямбда для логирования AT-команд =====
     auto atLog = [](const String &c)
     {
         bool ok = sendCommandAndWait(c);
@@ -349,17 +289,12 @@ bool initVLinkerAdapter()
                       c.c_str(), (int)ok, vLinkerRxLog.c_str());
         return ok;
     };
-    // ==================================================
 
     atLog("AT E0");
-    sendCommandAndWait("AT H0"); // Отключаем заголовки CAN CAN-ID (612F1)
-
-    // ИСПРАВЛЕНО: Включаем автоформатирование ISO-TP, чтобы vLinker САМ убирал "0:" и "1:"
-    // и выдавал ESP32 одну склеенную строку полезной нагрузки UDS!
+    sendCommandAndWait("AT H0");
     atLog("AT CAF1");
-
-    atLog("AT S0"); // Пробелы выкл
-    atLog("AT L0"); // Переводы строк внутри ответа выкл
+    atLog("AT S0");
+    atLog("AT L0");
     atLog("AT AT 1");
     atLog("AT ST 64");
 

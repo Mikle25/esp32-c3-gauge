@@ -1,7 +1,7 @@
 #include "obd_parameters.h"
 #include "b48_pid_data.h"
 #include "ble_manager.h"
-// #include "n55_pid_data.h"
+#include "config.h"
 
 OBDParameter dbParams[B48_PID_DATA_DATA_COUNT];
 const uint16_t totalParams = B48_PID_DATA_DATA_COUNT;
@@ -45,26 +45,24 @@ uint8_t getDataLength(DataType dt)
   }
 }
 
-// ИСПРАВЛЕНО: Безопасное статическое объявление страниц через числовые PID
 DisplayPage displayPages[] = {
-    {"RPM/SPEED", 2, {0x4807, 0x4AB1, 0x0000, 0x0000}},                 // Speed & RPM
-    {"TEMPS COOL/OIL/8HP/IAT", 4, {0x4300, 0x5822, 0x4650, 0x580F}},    // Coolant & Oil Temp & Intake air temp,
-    {"BOOST TARG/ACT", 2, {0x4AB0, 0x4205, 0x0000, 0x0000}},            // Boost Actual & Boost Target & MAF 0x5818
-    {"LAMBDA:ACT/LONG/VOLT LTFT", 4, {0x5889, 0x5807, 0x5849, 0x4A9D}}, // LAMBDA ACT & LAMBDA ADAPT B1 & Voltage & LTFT
-    {"MAF/MAP/MAF_th", 3, {0x5818, 0x4A2D, 0x4206}},                    // MAF & MAP & MAF_throttle
-    {"PRESSURE RAMP/OIL", 2, {0x58EF, 0x586F, 0x0000}},                 // Rail Pressure Ramp/Oil Pressure
-    {"LEVEL FUEL/OIL ", 2, {0x583B, 0x442C, 0x0000}},                   // Fuel Level and Oil Level
-    {"BATTERY STA", 4, {0x5853, 0x583C, 0x5854, 0x586A}},
+    {"RPM/SPEED", {0x4807, 0x4AB1, 0x0000, 0x0000}},
+    {"TEMPS COOL/OIL/8HP/IAT", {0x4300, 0x5822, 0x4650, 0x580F}},
+    {"BOOST:TARG/ACT PEDL", {0x4AB0, 0x4205, 0x480B, 0x0000}},
+    {"LAMBDA BEFOR/AFTER", {0x4702, 0x5849, 0x0000, 0x0000}},
+    {"CORRECT:ACT/LONG/LTFT", {0x5889, 0x5807, 0x4A9D, 0x0000}},
+    {"MAF/MAP/MAF_th", {0x5818, 0x4A2D, 0x4206, 0x0000}},
+    {"PRESSURE RAMP/OIL", {0x58EF, 0x586F, 0x0000, 0x0000}},
+    {"LEVEL FUEL/OIL ", {0x583B, 0x442C, 0x0000, 0x0000}},
+    {"BATTERY STA", {0x5853, 0x583C, 0x5854, 0x586A}},
 };
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
 
 OBDParameter *findParamByPid(uint16_t pid)
 {
   for (uint16_t i = 0; i < totalParams; i++)
-  {
     if (dbParams[i].pid == pid)
       return &dbParams[i];
-  }
   return nullptr;
 }
 
@@ -88,53 +86,136 @@ void initObdDatabase()
 }
 
 // ============================================================
-//  ГРУППИРОВКА PID: vLinker не обрабатывает запросы с 3-4
-//  параметрами, поэтому страница разбивается на группы максимум
-//  по 2 PID, которые отправляются последовательно. Парсер response
-//  опирается на последнюю отправленную группу (currentGroup*).
+//  НЕБЛОКИРУЮЩИЙ ОПРОС PID
 // ============================================================
 static uint16_t currentGroupPids[2] = {0x0000, 0x0000};
 static uint8_t currentGroupCount = 0;
 
-void sendCurrentPageGrouped()
-{
-  DisplayPage page = displayPages[currentPage];
+static uint8_t pendingGroupIndex = 0;
+static bool pendingGroupValid = false;
 
-  // Собираем только реальные (ненулевые) PID страницы
-  uint16_t pagePidList[4];
-  uint8_t pagePidCount = 0;
-  for (uint8_t i = 0; i < page.paramCount && i < 4; i++)
+static unsigned long lastPollSentMs = 0;
+static bool awaitingResponse = false;
+
+// === ИСПРАВЛЕНО: collectPagePids писал в out[n] вместо out[n++].
+// Из-за этого в pagePidList[0] попадал последний PID страницы,
+// а pagePidList[1..3] оставались мусором из стека. vLinker получал
+// запрос с левыми PID → отвечал ошибкой → данные не парсились → «----». ===
+static uint8_t collectPagePids(uint8_t pageIdx, uint16_t *out)
+{
+  if (pageIdx >= totalPages)
+    return 0;
+  DisplayPage &page = displayPages[pageIdx];
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < 4; i++)
   {
     if (page.paramPids[i] != 0x0000)
-      pagePidList[pagePidCount++] = page.paramPids[i];
+      out[n++] = page.paramPids[i];
+  }
+  return n;
+}
+// ======================================================================
+
+void resetPollQueue()
+{
+  pendingGroupIndex = 0;
+  pendingGroupValid = false;
+  awaitingResponse = false;
+}
+
+// === ДОБАВЛЕНО: реализация проверки ожидания ===
+bool isAwaitingPollResponse()
+{
+  return awaitingResponse;
+}
+// ================================================================
+
+bool sendNextPollGroup()
+{
+  if (!connected)
+    return false;
+
+  if (awaitingResponse)
+  {
+    if (millis() - lastPollSentMs >= PID_RESPONSE_TIMEOUT_MS)
+    {
+      awaitingResponse = false;
+      Serial.println("[POLL] watchdog: response timeout, skip");
+    }
+    else
+    {
+      return false;
+    }
   }
 
-  // Шлём группами по 2 PID: 3 параметра -> [p1,p2] затем [p3],
-  // 4 параметра -> [p1,p2] затем [p3,p4].
-  for (uint8_t start = 0; start < pagePidCount; start += 2)
+  uint16_t pagePidList[4];
+  uint8_t pagePidCount = collectPagePids(currentPage, pagePidList);
+  if (pagePidCount == 0)
+    return false;
+
+  uint8_t totalGroups = (pagePidCount + 1) / 2;
+
+  if (pendingGroupIndex >= totalGroups)
   {
-    currentGroupPids[0] = 0x0000;
-    currentGroupPids[1] = 0x0000;
-    currentGroupCount = 0;
+    pendingGroupIndex = 0;
+    pendingGroupValid = false;
+  }
 
-    String req = "22";
-    for (uint8_t g = 0; g < 2 && (start + g) < pagePidCount; g++)
-    {
-      uint16_t pid = pagePidList[start + g];
-      currentGroupPids[g] = pid;
-      currentGroupCount++;
+  uint8_t start = pendingGroupIndex * 2;
+  uint8_t count = 0;
+  uint16_t groupPids[2] = {0x0000, 0x0000};
+  for (uint8_t g = 0; g < 2 && (start + g) < pagePidCount; g++)
+    groupPids[count++] = pagePidList[start + g];
 
-      char buf[8];
-      snprintf(buf, sizeof(buf), "%04X", pid);
-      req += buf;
-    }
+  currentGroupPids[0] = groupPids[0];
+  currentGroupPids[1] = groupPids[1];
+  currentGroupCount = count;
 
-    // ===== DIAG: что именно уходит в шину =====
-    Serial.printf("[REQ] page='%s' grp=%d len=%d req='%s'\n",
-                  page.label.c_str(), start / 2, req.length(), req.c_str());
-    // ==========================================
+  String req = "22";
+  for (uint8_t g = 0; g < count; g++)
+  {
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%04X", groupPids[g]);
+    req += buf;
+  }
 
-    sendCommandAndWait(req);
+  Serial.printf("[REQ] page='%s' grp=%d req='%s'\n",
+                displayPages[currentPage].label.c_str(),
+                pendingGroupIndex, req.c_str());
+
+  // === ИСПРАВЛЕНО: сбрасываем commandReady перед отправкой.
+  // Иначе флаг остаётся true от предыдущего ответа, и sendCommandAndWait
+  // (например, для 3E00) может «съесть» PID-ответ. ===
+  extern volatile bool commandReady;
+  commandReady = false;
+  // ====================================================
+
+  String payload = req + "\r";
+  pRemoteCharacteristicWrite((uint8_t *)payload.c_str(), payload.length());
+
+  lastPollSentMs = millis();
+  awaitingResponse = true;
+
+  pendingGroupIndex++;
+  return true;
+}
+
+void onPollResponseReceived()
+{
+  awaitingResponse = false;
+}
+
+void clearPageValues(uint8_t pageIdx)
+{
+  if (pageIdx >= totalPages)
+    return;
+  DisplayPage &page = displayPages[pageIdx];
+  uint8_t n = pageParamCount(page);
+  for (uint8_t i = 0; i < n && i < 4; i++)
+  {
+    OBDParameter *p = findParamByPid(page.paramPids[i]);
+    if (p)
+      p->value = -999.0f;
   }
 }
 
@@ -151,20 +232,11 @@ void parseVLinkerResponse(String line)
 {
   String serviceMarker = "62";
 
-  // ===== DIAG: полный дамп входа парсера =====
-  Serial.printf("[PARSE IN] grp=%d len=%d line='%s'\n",
-                currentGroupCount, line.length(), line.c_str());
-  // ============================================
-
   int startIdx = line.indexOf(serviceMarker);
   if (startIdx == -1)
-  {
-    Serial.printf("[PARSE] NO '62' marker in line!\n");
     return;
-  }
 
   int currentPos = startIdx + serviceMarker.length();
-  bool updated = false;
 
   for (uint8_t i = 0; i < currentGroupCount; i++)
   {
@@ -176,19 +248,10 @@ void parseVLinkerResponse(String line)
     snprintf(pidBuf, sizeof(pidBuf), "%04X", param->pid);
     String pidStr = String(pidBuf);
 
-    // ===== DIAG: состояние курсора перед каждым PID =====
-    Serial.printf("[PARSE] i=%d pid=%04X curPos=%d rem='%s'\n",
-                  i, param->pid, currentPos,
-                  line.substring(currentPos).c_str());
-    // ====================================================
-
     if (line.substring(currentPos).startsWith(pidStr))
     {
       currentPos += pidStr.length();
       uint8_t len = getDataLength(param->dataType);
-
-      Serial.printf("[PARSE] pid=%04X found len=%d rem='%s'\n",
-                    param->pid, len, line.substring(currentPos).c_str());
 
       if (line.length() >= (currentPos + (len * 2)))
       {
@@ -219,34 +282,11 @@ void parseVLinkerResponse(String line)
         currentPos += (len * 2);
         float newVal = executeConversionFormula(rawValue, param);
 
-        Serial.printf("[PARSE] pid=%04X raw=%ld -> %.2f\n",
-                      param->pid, (long)rawValue, newVal);
-
         if (param->smoothFilter)
-        {
           param->value = (param->value < -200.0f) ? newVal : (0.8f * param->value + 0.2f * newVal);
-        }
         else
-        {
           param->value = newVal;
-        }
-        updated = true;
       }
-      else
-      {
-        Serial.printf("[PARSE] pid=%04X data truncated (need %d bytes)\n",
-                      param->pid, len);
-      }
-    }
-    else
-    {
-      Serial.printf("[PARSE] pid=%04X NOT FOUND at pos=%d rem='%s'\n",
-                    param->pid, currentPos, line.substring(currentPos).c_str());
-      // ===== DIAG: resync — есть ли этот PID где-то дальше? =====
-      int altIdx = line.indexOf(pidStr, currentPos + 1);
-      Serial.printf("[PARSE]   resync: indexOf(pidStr,%d)=%d\n",
-                    currentPos + 1, altIdx);
-      // ==========================================================
     }
   }
 }

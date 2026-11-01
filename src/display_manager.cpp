@@ -49,7 +49,7 @@ void showBootLogo()
 
     display.setTextSize(1);
     display.setCursor(0, 50);
-    display.print("  Performance");
+    display.print("Performance");
 
     display.display();
     delay(2000);
@@ -303,12 +303,12 @@ static void drawLayout3(DisplayPage &page)
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor((128 - vw) / 2, 18);
+        display.setCursor((128 - vw) / 2, 20);
         display.print(buf);
     }
 
-    display.drawLine(0, 34, 128, 34, SSD1306_WHITE);
-    display.drawLine(64, 34, 64, 64, SSD1306_WHITE);
+    display.drawLine(0, 37, 128, 37, SSD1306_WHITE);
+    display.drawLine(64, 37, 64, 64, SSD1306_WHITE);
 
     OBDParameter *p2 = findParamByPid(page.paramPids[1]);
     if (p2)
@@ -318,7 +318,7 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         if (p2->units && p2->units[0] != '\0')
         {
-            display.setCursor(2, 37);
+            display.setCursor(2, 39);
             display.print(p2->units);
         }
 
@@ -336,13 +336,13 @@ static void drawLayout3(DisplayPage &page)
         display.setTextSize(1);
         if (p3->units && p3->units[0] != '\0')
         {
-            display.setCursor(66, 37);
+            display.setCursor(66, 39);
             display.print(p3->units);
         }
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor(68 + (68 - vw) / 2, 50);
+        display.setCursor(66 + (65 - vw) / 2, 50);
         display.print(buf);
     }
 }
@@ -368,20 +368,20 @@ static void drawLayout4(DisplayPage &page)
         uint8_t col = i % 2;
         uint8_t row = i / 2;
 
-        uint16_t xCell = col * 64;
-        uint16_t yCell = (row == 0) ? 8 : 38;
+        uint16_t xCell = col * 62;
+        uint16_t yCell = (row == 0) ? 10 : 38;
 
         display.setTextSize(1);
         if (p->units && p->units[0] != '\0')
         {
-            uint8_t unitsY = (row == 0) ? (yCell + 4) : (yCell + 5);
-            display.setCursor(xCell + 2, unitsY);
+            uint8_t unitsY = (row == 0) ? (yCell + 2) : (yCell + 3);
+            display.setCursor(xCell == 0 ? 0 : xCell + 4, unitsY);
             display.print(p->units);
         }
 
         display.setTextSize(2);
         uint8_t vw = textWidth(buf, 2);
-        display.setCursor(xCell + (77 - vw) / 2, yCell + 12);
+        display.setCursor(xCell == 0 ? (66 - vw) / 2 : xCell + (72 - vw) / 2, yCell + 12);
         display.print(buf);
     }
 }
@@ -395,7 +395,7 @@ void updateDisplay()
 
     DisplayPage activePage = displayPages[currentPage];
 
-    switch (activePage.paramCount)
+    switch (pageParamCount(activePage))
     {
     case 1:
         drawLayout1(activePage);

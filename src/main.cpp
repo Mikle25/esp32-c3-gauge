@@ -13,17 +13,12 @@ volatile bool buttonPressed = false;
 unsigned long lastDebounceTime = 0;
 unsigned long lastPidPollTime = 0;
 unsigned long lastTesterPresentTime = 0;
-unsigned long lastUserActivityTime = 0; // таймер бездействия для автосна
+unsigned long lastUserActivityTime = 0;
 
-// Конечный автомат устройства
 DeviceState deviceState = STATE_SCANNING;
-unsigned long stateEnterTime = 0; // время входа в текущее состояние (для таймаутов)
+unsigned long stateEnterTime = 0;
 
-// ISR: только выставляет флаг, без millis() и debounce
-void IRAM_ATTR handleButtonPress()
-{
-  buttonPressed = true;
-}
+void IRAM_ATTR handleButtonPress() { buttonPressed = true; }
 
 void goToSleep()
 {
@@ -35,28 +30,21 @@ void goToSleep()
   ledOff();
   delay(2000);
 
-  // GPIO7 не является RTC-пином ESP32-C3, поэтому deep-sleep wakeup от него
-  // не срабатывает. Используем light sleep, где пробуждение по любому GPIO
-  // работает через gpio_wakeup_enable + esp_sleep_enable_gpio_wakeup.
   gpio_wakeup_enable((gpio_num_t)TOUCH_BUTTON_PIN, GPIO_INTR_HIGH_LEVEL);
   esp_sleep_enable_gpio_wakeup();
   esp_light_sleep_start();
 
-  // После пробуждения выполняем полный перезапуск (поведение как после deep sleep)
   esp_restart();
 }
 
-static bool initDone = false; // флаг однократной инициализации адаптера
+static bool initDone = false;
 
-// Переход в новое состояние конечного автомата
 void setState(DeviceState newState)
 {
   deviceState = newState;
   stateEnterTime = millis();
-  // Сбрасываем флаг init при новом цикле подключения
   if (newState == STATE_CONNECTING)
     initDone = false;
-  // updateDisplay(); // перерисовка при смене состояния
 }
 
 void setup()
@@ -67,34 +55,30 @@ void setup()
   ledOff();
   WiFi.mode(WIFI_OFF);
 
-  // Инициализируем базу данных в ОЗУ в первую очередь!
   initObdDatabase();
-
   initDisplay();
-  showBootLogo(); // Показывает логотип на 2 секунды
+  showBootLogo();
 
   pinMode(TOUCH_BUTTON_PIN, INPUT_PULLDOWN);
   attachInterrupt(digitalPinToInterrupt(TOUCH_BUTTON_PIN), handleButtonPress, RISING);
 
-  updateDisplay(); // Теперь отработает корректно и отрисует первый экран "DRIVE INFO"
+  lastUserActivityTime = millis();
+  updateDisplay();
+
   initBLEScanner();
   restartScan();
   setState(STATE_SCANNING);
 }
 
 static unsigned long lastDisplayUpdate = 0;
-static const unsigned long DISPLAY_FRAME_MS = 33; // ~30 FPS
+static const unsigned long DISPLAY_FRAME_MS = 33;
 
 void loop()
 {
-
   unsigned long currentMillis = millis();
 
-  // === ОБЩИЕ ДЕЙСТВИЯ ДЛЯ ВСЕХ СОСТОЯНИЙ ===
-  // LED выключен всегда (не мешает водителю)
   ledOff();
 
-  // Debounce кнопки (вынесен из ISR, т.к. millis() не работает в ISR на ESP32)
   if (buttonPressed)
   {
     buttonPressed = false;
@@ -103,44 +87,36 @@ void loop()
       currentPage = (currentPage + 1) % totalPages;
       pageChanged = true;
       lastDebounceTime = currentMillis;
-      lastUserActivityTime = currentMillis; // сброс таймера бездействия
+      lastUserActivityTime = currentMillis;
     }
   }
 
-  // Стабильная перерисовка для плавной анимации статус-бара
   if (currentMillis - lastDisplayUpdate >= DISPLAY_FRAME_MS)
   {
     lastDisplayUpdate = currentMillis;
     updateDisplay();
   }
 
-  // Обработка переключения страниц (работает всегда)
   if (pageChanged)
   {
     pageChanged = false;
-    // ===== DIAG: смена страницы =====
-    Serial.printf("\n[PAGE] -> %d ('%s') state=%d\n",
-                  currentPage, displayPages[currentPage].label.c_str(),
-                  (int)deviceState);
-    // ================================
+    Serial.printf("\n[PAGE] -> %d ('%s')\n",
+                  currentPage, displayPages[currentPage].label.c_str());
 
     if (deviceState == STATE_ACTIVE)
     {
-      sendCurrentPageGrouped();
+      clearPageValues(currentPage);
+      resetPollQueue();
+      sendNextPollGroup();
       lastPidPollTime = currentMillis;
     }
   }
 
-  // ============================================================
-  //  КОНЕЧНЫЙ АВТОМАТ: неблокирующая обработка состояний
-  // ============================================================
   switch (deviceState)
   {
   case STATE_SCANNING:
-  {
     if (isScanComplete())
     {
-      // isScanComplete() останавливает скан, doConnect уже установлен колбэком
       if (doConnect)
       {
         setState(STATE_CONNECTING);
@@ -152,10 +128,8 @@ void loop()
       }
     }
     break;
-  }
 
   case STATE_CONNECTING:
-  {
     if (!processConnectAttempts())
     {
       if (getConnectResult())
@@ -164,17 +138,15 @@ void loop()
         setState(STATE_WAIT_RESCAN);
     }
     break;
-  }
 
   case STATE_INIT:
-  {
-    // Вызываем initVLinkerAdapter() только ОДИН раз при входе в состояние
     if (!initDone)
     {
       initDone = true;
       if (initVLinkerAdapter())
       {
         setState(STATE_ACTIVE);
+        resetPollQueue();
         lastPidPollTime = millis();
         lastTesterPresentTime = millis();
       }
@@ -185,11 +157,8 @@ void loop()
       }
     }
     break;
-  }
 
   case STATE_ACTIVE:
-  {
-    // Соединение оборвалось — переходим на новый цикл сканирования
     if (!connected)
     {
       restartScan();
@@ -197,41 +166,36 @@ void loop()
       break;
     }
 
-    // Автосон: 5 минут без нажатий → deep sleep
     if (currentMillis - lastUserActivityTime >= ACTIVE_SLEEP_TIMEOUT_MS)
     {
       goToSleep();
       break;
     }
 
-    // Tester Present — поддержание сессии
-    if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL)
+    // === ИСПРАВЛЕНО: 3E00 отправляется только если не ждём PID-ответ.
+    // Иначе sendCommandAndWait сбрасывает commandReady и может
+    // «съесть» PID-ответ, из-за чего данные перестают обновляться. ===
+    if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL
+        && !isAwaitingPollResponse())
     {
       lastTesterPresentTime = currentMillis;
       sendCommandAndWait("3E00");
     }
+    // ====================================================================
 
-    // Опрос PID
     if (currentMillis - lastPidPollTime >= PID_POLL_INTERVAL)
     {
       lastPidPollTime = currentMillis;
-      // ===== DIAG: опрос реально идёт =====
-      Serial.printf("[POLL] t=%lu page='%s' (grouped)\n",
-                    currentMillis, displayPages[currentPage].label.c_str());
-      // ====================================
-      sendCurrentPageGrouped();
+      sendNextPollGroup();
     }
     break;
-  }
 
   case STATE_WAIT_RESCAN:
-  {
     if (currentMillis - stateEnterTime >= RESCAN_DELAY_MS)
     {
       restartScan();
       setState(STATE_SCANNING);
     }
     break;
-  }
   }
 }
