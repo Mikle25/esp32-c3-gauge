@@ -105,7 +105,7 @@ void loop()
 
     if (deviceState == STATE_ACTIVE)
     {
-      clearPageValues(currentPage);
+      // clearPageValues(currentPage);
       resetPollQueue();
       sendNextPollGroup();
       lastPidPollTime = currentMillis;
@@ -146,6 +146,7 @@ void loop()
       if (initVLinkerAdapter())
       {
         setState(STATE_ACTIVE);
+        clearPageValues(currentPage);
         resetPollQueue();
         lastPidPollTime = millis();
         lastTesterPresentTime = millis();
@@ -175,8 +176,7 @@ void loop()
     // === ИСПРАВЛЕНО: 3E00 отправляется только если не ждём PID-ответ.
     // Иначе sendCommandAndWait сбрасывает commandReady и может
     // «съесть» PID-ответ, из-за чего данные перестают обновляться. ===
-    if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL
-        && !isAwaitingPollResponse())
+    if (currentMillis - lastTesterPresentTime >= TESTER_PRESENT_INTERVAL && !isAwaitingPollResponse())
     {
       lastTesterPresentTime = currentMillis;
       sendCommandAndWait("3E00");
