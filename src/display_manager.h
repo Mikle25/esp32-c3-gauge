@@ -11,3 +11,7 @@ extern Adafruit_SSD1306 display;
 void initDisplay();
 void showBootLogo();
 void updateDisplay();
+
+extern bool menuActive;
+extern uint8_t menuCursor;
+void drawMenu();

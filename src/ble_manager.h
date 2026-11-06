@@ -24,7 +24,6 @@ uint8_t hexToByte(char high, char low);
 extern volatile boolean doConnect;
 extern volatile boolean connected;
 extern String lastVLinkerLine;
+extern volatile bool commandReady;
 
-// === ДОБАВЛЕНО: обёртки для неблокирующего опроса PID из obd_parameters.cpp ===
-// Отправить байты в характеристику vLinker без ожидания ответа.
 bool pRemoteCharacteristicWrite(const uint8_t *data, size_t len);

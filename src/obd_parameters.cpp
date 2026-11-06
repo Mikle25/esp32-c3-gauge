@@ -45,6 +45,9 @@ uint8_t getDataLength(DataType dt)
   }
 }
 
+// ============================================================
+//  ДЕФОЛТНЫЙ НАБОР (для совместимости)
+// ============================================================
 DisplayPage displayPages[] = {
     {"RPM/SPEED", {0x4807, 0x4AB1, 0x0000, 0x0000}},
     {"TEMPS COOL/OIL/8HP/IAT", {0x4300, 0x5822, 0x4650, 0x580F}},
@@ -58,6 +61,44 @@ DisplayPage displayPages[] = {
 };
 const uint8_t totalPages = sizeof(displayPages) / sizeof(DisplayPage);
 
+// ============================================================
+//  ПРЕСЕТ "DAILY"
+// ============================================================
+static DisplayPage pagesDaily[] = {
+    {"RPM SPEED BOOST:ACT PEDL", {0x4807, 0x4AB1, 0x4205, 0x480B}},
+    {"TEMPS COOL/OIL/8HP/IAT", {0x4300, 0x5822, 0x4650, 0x580F}},
+    {"LEVEL FUEL ", {0x583B, 0x0000, 0x0000, 0x0000}},
+};
+
+// ============================================================
+//  ПРЕСЕТ "DIAG"
+// ============================================================
+static DisplayPage pagesDiag[] = {
+    {"BOOST TGT/ACT", {0x4AB0, 0x4205, 0x0000, 0x0000}},
+    {"LIFE CAT - LAMBDA BEF/AFT", {0x4702, 0x5849, 0x0000, 0x0000}},
+    {"FUEL TRIM", {0x5807, 0x4A9D, 0x0000, 0x0000}},
+    {"MAF/MAP", {0x5818, 0x4A2D, 0x0000, 0x0000}},
+    {"RAIL PRESS", {0x58EF, 0x5837, 0x0000, 0x0000}},
+    {"OIL PRESS ACT/TGT", {0x586F, 0x5862, 0x0000, 0x0000}},
+    {"OIL LEVEL", {0x442C, 0x5811, 0x5866, 0x0000}},
+    {"IGNITION", {0x59FA, 0x59FD, 0x0000, 0x0000}},
+    {"BATTERY STA", {0x5853, 0x583C, 0x5854, 0x586A}},
+};
+
+// ============================================================
+//  МАССИВ ПРЕСЕТОВ — сюда добавляйте новые
+// ============================================================
+Profile profiles[] = {
+    {"DAILY", pagesDaily, sizeof(pagesDaily) / sizeof(DisplayPage)},
+    {"DIAGNOSTIC", pagesDiag, sizeof(pagesDiag) / sizeof(DisplayPage)},
+};
+const uint8_t totalProfiles = sizeof(profiles) / sizeof(Profile);
+
+volatile uint8_t currentProfile = 0;
+
+// ============================================================
+//  БАЗА ДАННЫХ
+// ============================================================
 OBDParameter *findParamByPid(uint16_t pid)
 {
   for (uint16_t i = 0; i < totalParams; i++)
@@ -97,15 +138,12 @@ static bool pendingGroupValid = false;
 static unsigned long lastPollSentMs = 0;
 static bool awaitingResponse = false;
 
-// === ИСПРАВЛЕНО: collectPagePids писал в out[n] вместо out[n++].
-// Из-за этого в pagePidList[0] попадал последний PID страницы,
-// а pagePidList[1..3] оставались мусором из стека. vLinker получал
-// запрос с левыми PID → отвечал ошибкой → данные не парсились → «----». ===
 static uint8_t collectPagePids(uint8_t pageIdx, uint16_t *out)
 {
-  if (pageIdx >= totalPages)
+  Profile &pr = profiles[currentProfile];
+  if (pageIdx >= pr.pageCount)
     return 0;
-  DisplayPage &page = displayPages[pageIdx];
+  DisplayPage &page = pr.pages[pageIdx];
   uint8_t n = 0;
   for (uint8_t i = 0; i < 4; i++)
   {
@@ -114,7 +152,6 @@ static uint8_t collectPagePids(uint8_t pageIdx, uint16_t *out)
   }
   return n;
 }
-// ======================================================================
 
 void resetPollQueue()
 {
@@ -123,12 +160,10 @@ void resetPollQueue()
   awaitingResponse = false;
 }
 
-// === ДОБАВЛЕНО: реализация проверки ожидания ===
 bool isAwaitingPollResponse()
 {
   return awaitingResponse;
 }
-// ================================================================
 
 bool sendNextPollGroup()
 {
@@ -179,16 +214,13 @@ bool sendNextPollGroup()
     req += buf;
   }
 
-  Serial.printf("[REQ] page='%s' grp=%d req='%s'\n",
-                displayPages[currentPage].label.c_str(),
+  Serial.printf("[REQ] profile='%s' page='%s' grp=%d req='%s'\n",
+                profiles[currentProfile].name,
+                getCurrentPage().label.c_str(),
                 pendingGroupIndex, req.c_str());
 
-  // === ИСПРАВЛЕНО: сбрасываем commandReady перед отправкой.
-  // Иначе флаг остаётся true от предыдущего ответа, и sendCommandAndWait
-  // (например, для 3E00) может «съесть» PID-ответ. ===
   extern volatile bool commandReady;
   commandReady = false;
-  // ====================================================
 
   String payload = req + "\r";
   pRemoteCharacteristicWrite((uint8_t *)payload.c_str(), payload.length());
@@ -207,9 +239,10 @@ void onPollResponseReceived()
 
 void clearPageValues(uint8_t pageIdx)
 {
-  if (pageIdx >= totalPages)
+  Profile &pr = profiles[currentProfile];
+  if (pageIdx >= pr.pageCount)
     return;
-  DisplayPage &page = displayPages[pageIdx];
+  DisplayPage &page = pr.pages[pageIdx];
   uint8_t n = pageParamCount(page);
   for (uint8_t i = 0; i < n && i < 4; i++)
   {

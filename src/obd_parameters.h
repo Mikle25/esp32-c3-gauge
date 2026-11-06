@@ -33,11 +33,29 @@ struct DisplayPage
     uint16_t paramPids[4];
 };
 
+// Пресет = именованный набор страниц
+struct Profile
+{
+    const char *name;
+    DisplayPage *pages;
+    uint8_t pageCount;
+};
+
 extern OBDParameter dbParams[];
 extern const uint16_t totalParams;
-extern DisplayPage displayPages[];
+extern DisplayPage displayPages[];   // дефолтный набор (для совместимости)
 extern const uint8_t totalPages;
 extern volatile uint8_t currentPage;
+
+extern Profile profiles[];
+extern const uint8_t totalProfiles;
+extern volatile uint8_t currentProfile;
+
+// Активная страница текущего пресета
+static inline DisplayPage &getCurrentPage()
+{
+    return profiles[currentProfile].pages[currentPage];
+}
 
 void initObdDatabase();
 OBDParameter *findParamByPid(uint16_t pid);
@@ -56,9 +74,4 @@ static inline uint8_t pageParamCount(const DisplayPage &p)
 void resetPollQueue();
 bool sendNextPollGroup();
 void clearPageValues(uint8_t pageIdx);
-
-// === ДОБАВЛЕНО: проверка, ждём ли мы ответ на PID-запрос.
-// Нужно в main.cpp, чтобы не отправлять 3E00, пока идёт ожидание,
-// иначе sendCommandAndWait сбросит commandReady и «съест» PID-ответ. ===
 bool isAwaitingPollResponse();
-// ==========================================================================

@@ -16,12 +16,7 @@ static BLEClient *pClient = nullptr;
 String vLinkerBuffer = "";
 String vLinkerRxLog = "";
 String lastVLinkerLine = "";
-
-// === ИСПРАВЛЕНО: commandReady теперь объявлен extern в ble_manager.h,
-// а определён здесь. Это позволяет obd_parameters.cpp сбрасывать его
-// перед отправкой PID-запроса. ===
 volatile bool commandReady = false;
-// ==============================================================================
 
 extern void onPollResponseReceived();
 
