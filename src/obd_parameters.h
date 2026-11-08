@@ -43,7 +43,7 @@ struct Profile
 
 extern OBDParameter dbParams[];
 extern const uint16_t totalParams;
-extern DisplayPage displayPages[];   // дефолтный набор (для совместимости)
+extern DisplayPage displayPages[]; // дефолтный набор (для совместимости)
 extern const uint8_t totalPages;
 extern volatile uint8_t currentPage;
 
@@ -75,3 +75,26 @@ void resetPollQueue();
 bool sendNextPollGroup();
 void clearPageValues(uint8_t pageIdx);
 bool isAwaitingPollResponse();
+
+// === ДОБАВЛЕНО: DTC (Diagnostic Trouble Codes) ===
+#define MAX_DTCS 20
+struct DTC
+{
+    uint32_t code;  // 3 байта: например 0x2A8200 → показываем "2A82"
+    uint8_t status; // байт статуса (bit0 = testFailed, bit3 = confirmed)
+};
+
+extern DTC dtcList[MAX_DTCS];
+extern uint8_t dtcCount;
+extern bool dtcScanDone;   // true после завершения сканирования
+extern bool dtcScanActive; // true пока идёт запрос
+extern uint32_t dtcScanStartMs;
+
+// Запустить чтение ошибок (отправляет "1902FF")
+bool requestDTCs();
+
+// Сбросить список и флаги (перед новым сканом)
+void clearDTCs();
+
+// Разбор ответа "59..." — вызывается из parseVLinkerResponse
+void parseDTCResponse(String line);

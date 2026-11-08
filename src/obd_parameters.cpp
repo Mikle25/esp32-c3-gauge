@@ -81,7 +81,6 @@ static DisplayPage pagesDiag[] = {
     {"RAIL PRESS", {0x58EF, 0x5837, 0x0000, 0x0000}},
     {"OIL PRESS ACT/TGT", {0x586F, 0x5862, 0x0000, 0x0000}},
     {"OIL LEVEL", {0x442C, 0x5811, 0x5866, 0x0000}},
-    {"IGNITION", {0x59FA, 0x59FD, 0x0000, 0x0000}},
     {"BATTERY STA", {0x5853, 0x583C, 0x5854, 0x586A}},
 };
 
@@ -261,11 +260,109 @@ float executeConversionFormula(int32_t raw, OBDParameter *param)
   return (((float)raw * param->multiply) / param->divide) + param->add;
 }
 
+// === ДОБАВЛЕНО: DTC ===
+DTC dtcList[MAX_DTCS];
+uint8_t dtcCount = 0;
+bool dtcScanDone = false;
+bool dtcScanActive = false;
+uint32_t dtcScanStartMs = 0;
+
+// Группа для парсера DTC (отдельно от PID-группы)
+static uint16_t dtcPendingPid = 0x0000; // сюда пишем, что ждём ответ на 0x19
+
+void clearDTCs()
+{
+  dtcCount = 0;
+  dtcScanDone = false;
+  dtcScanActive = false;
+  dtcPendingPid = 0x0000;
+  memset(dtcList, 0, sizeof(dtcList));
+}
+
+bool requestDTCs()
+{
+  if (!connected)
+    return false;
+
+  // Занимаем канал
+  if (awaitingResponse)
+    return false;
+
+  clearDTCs();
+  dtcScanActive = true;
+  dtcScanStartMs = millis();
+
+  // Запрос: 19 02 FF (ReportDTCByStatusMask, все статусы)
+  String req = "19020D"; //0C
+
+  Serial.printf("[DTC] request '%s'\n", req.c_str());
+
+  extern volatile bool commandReady;
+  commandReady = false;
+
+  String payload = req + "\r";
+  pRemoteCharacteristicWrite((uint8_t *)payload.c_str(), payload.length());
+
+  // Занимаем канал (awaitingResponse = true), чтобы PID-опрос не мешал
+  awaitingResponse = true;
+  lastPollSentMs = millis();
+
+  return true;
+}
+
+void parseDTCResponse(String line)
+{
+  // line без пробелов, например "5902FF2A82000829DC0008..."
+  // Находим "5902"
+  int idx = line.indexOf("5902");
+  if (idx == -1)
+    return;
+
+  // Пропускаем "5902" + 2 символа AvailMask (1 байт)
+  int pos = idx + 4 + 2; // "5902" (4) + AvailMask (2 hex)
+
+  dtcCount = 0;
+
+  // Каждый DTC: 3 байта (6 hex) + 1 байт статуса (2 hex) = 8 hex
+  while (pos + 8 <= (int)line.length() && dtcCount < MAX_DTCS)
+  {
+    String dtcHex = line.substring(pos, pos + 6);    // 3 байта
+    String stHex = line.substring(pos + 6, pos + 8); // 1 байт
+
+    uint32_t code = strtoul(dtcHex.c_str(), nullptr, 16);
+    uint8_t st = (uint8_t)strtoul(stHex.c_str(), nullptr, 16);
+
+    dtcList[dtcCount].code = code;
+    dtcList[dtcCount].status = st;
+    dtcCount++;
+
+    pos += 8;
+  }
+
+  dtcScanActive = false;
+  dtcScanDone = true;
+
+  Serial.printf("[DTC] parsed %d codes\n", dtcCount);
+  for (uint8_t i = 0; i < dtcCount; i++)
+  {
+    Serial.printf("  %06X status=%02X\n", dtcList[i].code, dtcList[i].status);
+  }
+}
+
 void parseVLinkerResponse(String line)
 {
   String serviceMarker = "62";
 
   int startIdx = line.indexOf(serviceMarker);
+
+  // === ДОБАВЛЕНО: если это ответ на 0x19 (DTC) — обрабатываем отдельно ===
+  if (line.startsWith("59"))
+  {
+    parseDTCResponse(line);
+    awaitingResponse = false; // канал свободен
+    return;
+  }
+
   if (startIdx == -1)
     return;
 

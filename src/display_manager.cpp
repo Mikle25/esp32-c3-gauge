@@ -14,9 +14,15 @@ static uint32_t scrollLastMs = 0;
 static uint16_t scrollOffset = 0;
 static uint8_t scrollPage = 0xFF;
 static const uint32_t SCROLL_PERIOD_MS = 30;
+// Главное меню: 3 пункта
+static const char *mainMenuItems[] = {"PROFILES", "ERRORS", "EXIT"};
+
+MenuScreen menuScreen = MENU_MAIN;
+uint8_t errorListCursor = 0;
 
 bool menuActive = false;
 uint8_t menuCursor = 0;
+const uint8_t MAIN_MENU_COUNT = 3;
 
 void initDisplay()
 {
@@ -56,11 +62,14 @@ void showBootLogo()
 
 static const unsigned char *getStatusIcon()
 {
-    if (connected) return icon_check;
+    if (connected)
+        return icon_check;
     switch (deviceState)
     {
-    case STATE_WAIT_RESCAN: return icon_sleep;
-    default:                return icon_search;
+    case STATE_WAIT_RESCAN:
+        return icon_sleep;
+    default:
+        return icon_search;
     }
 }
 
@@ -121,9 +130,12 @@ static void drawStatusBar()
             for (uint8_t i = 0; i < len; i++)
             {
                 int16_t cx = x + (int16_t)i * charW;
-                if (cx + charW <= titleX) continue;
-                if (cx >= titleRight)     break;
-                if (cx < 0 || cx > 127)   continue;
+                if (cx + charW <= titleX)
+                    continue;
+                if (cx >= titleRight)
+                    break;
+                if (cx < 0 || cx > 127)
+                    continue;
                 display.setCursor(cx, 0);
                 display.write(s[i]);
             }
@@ -134,9 +146,12 @@ static void drawStatusBar()
             for (uint8_t i = 0; i < n; i++)
             {
                 int16_t cx = x + (int16_t)i * charW;
-                if (cx + charW <= titleX) continue;
-                if (cx >= titleRight)     break;
-                if (cx < 0 || cx > 127)   continue;
+                if (cx + charW <= titleX)
+                    continue;
+                if (cx >= titleRight)
+                    break;
+                if (cx < 0 || cx > 127)
+                    continue;
                 display.setCursor(cx, 0);
                 display.write(s.charAt(i));
             }
@@ -201,7 +216,8 @@ static void drawLayout1(DisplayPage &page)
 {
     display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
     OBDParameter *p = findParamByPid(page.paramPids[0]);
-    if (!p) return;
+    if (!p)
+        return;
 
     display.setTextSize(1);
     display.setCursor(2, 15);
@@ -224,7 +240,8 @@ static void drawLayout2(DisplayPage &page)
     {
         uint8_t y = 10 + i * rowH;
         OBDParameter *p = findParamByPid(page.paramPids[i]);
-        if (!p) continue;
+        if (!p)
+            continue;
 
         if (i > 0)
         {
@@ -304,7 +321,8 @@ static void drawLayout4(DisplayPage &page)
     for (uint8_t i = 0; i < 4; i++)
     {
         OBDParameter *p = findParamByPid(page.paramPids[i]);
-        if (!p) continue;
+        if (!p)
+            continue;
 
         formatValue(buf, sizeof(buf), p);
 
@@ -328,17 +346,46 @@ static void drawLayout4(DisplayPage &page)
     }
 }
 
-void drawMenu()
+void drawMenuMain()
 {
     display.setTextSize(1);
     display.setCursor(0, 0);
-    display.print("PROFILE");
+    display.print("MENU");
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+
+    const uint8_t lineH = 12;
+    const uint8_t y0 = 14;
+
+    for (uint8_t i = 0; i < MAIN_MENU_COUNT; i++)
+    {
+        uint8_t y = y0 + i * lineH;
+
+        if (i == menuCursor)
+        {
+            bool on = (millis() / MENU_BLINK_MS) % 2;
+            if (on)
+            {
+                display.setCursor(0, y);
+                display.print(">");
+            }
+        }
+
+        display.setCursor(10, y);
+        display.print(mainMenuItems[i]);
+    }
+}
+
+void drawMenuProfiles()
+{
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print("PROFILES");
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 
     const uint8_t lineH = 11;
     const uint8_t y0 = 12;
     uint8_t visible = (64 - y0) / lineH;
-    uint8_t total = totalProfiles;
+    uint8_t total = totalProfiles + 1;   // +1 для BACK
 
     uint8_t first = 0;
     if (menuCursor >= visible)
@@ -352,6 +399,114 @@ void drawMenu()
         if (idx == menuCursor)
         {
             bool on = (millis() / MENU_BLINK_MS) % 2;
+            if (on) { display.setCursor(0, y); display.print(">"); }
+        }
+
+        if (idx < totalProfiles)
+        {
+            // Профиль
+            display.setCursor(8, y);
+            display.print(idx == currentProfile ? "*" : " ");
+            display.setCursor(16, y);
+            display.print(profiles[idx].name);
+        }
+        else
+        {
+            // BACK
+            display.setCursor(10, y);
+            display.print("BACK");
+        }
+    }
+}
+
+void drawMenuErrors()
+{
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print("DME ERRORS");
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+
+    if (dtcScanActive)
+    {
+        // Анимация сканирования
+        display.setCursor(0, 20);
+        display.print("Scanning");
+        uint8_t dots = (millis() / 300) % 4;
+        for (uint8_t i = 0; i < dots; i++)
+            display.print(".");
+
+        // Простой прогресс-бар (анимация, не реальный прогресс)
+        uint8_t w = (millis() / 20) % 100;
+        display.drawRect(10, 40, 108, 10, SSD1306_WHITE);
+        display.fillRect(12, 42, w, 6, SSD1306_WHITE);
+        return;
+    }
+
+    // Кнопки SCAN / BACK
+    const uint8_t lineH = 14;
+    uint8_t y = 20;
+
+    // SCAN
+    if (menuCursor == 0)
+    {
+        bool on = (millis() / MENU_BLINK_MS) % 2;
+        if (on)
+        {
+            display.setCursor(0, y);
+            display.print(">");
+        }
+    }
+    display.setCursor(10, y);
+    display.print("SCAN");
+
+    // BACK
+    y += lineH;
+    if (menuCursor == 1)
+    {
+        bool on = (millis() / MENU_BLINK_MS) % 2;
+        if (on)
+        {
+            display.setCursor(0, y);
+            display.print(">");
+        }
+    }
+    display.setCursor(10, y);
+    display.print("BACK");
+}
+
+void drawMenuErrorResult()
+{
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print("ERRORS");
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+
+    if (dtcCount == 0)
+    {
+        display.setCursor(0, 24);
+        display.print("NO ERRORS");
+        display.setCursor(0, 44);
+        display.print("[BACK]");
+        return;
+    }
+
+    // Список кодов
+    const uint8_t lineH = 10;
+    const uint8_t y0 = 12;
+    uint8_t visible = (64 - y0) / lineH;
+
+    uint8_t first = 0;
+    if (errorListCursor >= visible)
+        first = errorListCursor - visible + 1;
+
+    for (uint8_t i = 0; i < visible && (first + i) < dtcCount; i++)
+    {
+        uint8_t idx = first + i;
+        uint8_t y = y0 + i * lineH;
+
+        if (idx == errorListCursor)
+        {
+            bool on = (millis() / MENU_BLINK_MS) % 2;
             if (on)
             {
                 display.setCursor(0, y);
@@ -359,11 +514,40 @@ void drawMenu()
             }
         }
 
-        display.setCursor(8, y);
-        display.print(idx == currentProfile ? "*" : " ");
+        // Показываем только 4 hex-символа (старшие 2 байта), т.к. третий обычно 00
+        uint16_t shortCode = (uint16_t)(dtcList[idx].code >> 8);
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%04X", shortCode);
+        display.setCursor(10, y);
+        display.print(buf);
 
-        display.setCursor(16, y);
-        display.print(profiles[idx].name);
+        // Статус: C = confirmed (bit3), P = pending (bit2)
+        char st = ' ';
+        if (dtcList[idx].status & 0x08)
+            st = 'C';
+        else if (dtcList[idx].status & 0x04)
+            st = 'P';
+        display.setCursor(50, y);
+        display.print(st);
+    }
+}
+
+void drawMenu()
+{
+    switch (menuScreen)
+    {
+    case MENU_MAIN:
+        drawMenuMain();
+        break;
+    case MENU_PROFILES:
+        drawMenuProfiles();
+        break;
+    case MENU_ERRORS:
+        drawMenuErrors();
+        break;
+    case MENU_ERROR_RESULT:
+        drawMenuErrorResult();
+        break;
     }
 }
 
@@ -385,11 +569,20 @@ void updateDisplay()
 
     switch (pageParamCount(activePage))
     {
-    case 1: drawLayout1(activePage); break;
-    case 2: drawLayout2(activePage); break;
-    case 3: drawLayout3(activePage); break;
-    case 4: drawLayout4(activePage); break;
-    default: break;
+    case 1:
+        drawLayout1(activePage);
+        break;
+    case 2:
+        drawLayout2(activePage);
+        break;
+    case 3:
+        drawLayout3(activePage);
+        break;
+    case 4:
+        drawLayout4(activePage);
+        break;
+    default:
+        break;
     }
     display.display();
 }

@@ -286,7 +286,7 @@ bool initVLinkerAdapter()
     };
 
     atLog("AT E0");
-    sendCommandAndWait("AT H0");
+    atLog("AT H0");
     atLog("AT CAF1");
     atLog("AT S0");
     atLog("AT L0");
