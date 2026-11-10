@@ -3,11 +3,11 @@
 #define B48_PID_DATA_H
 
 #include <stddef.h>
-#include "bmw_pid_entry.h"
+#include "obd/bmw_pid_entry.h"
 
 static const bmw_pid_entry b48_pid_data_data[] = {
     {0x4002, "Status switching states 1", "Bit", "BITFIELD", 1, 1, 0, "SWST", 1},
-    {0x4201, "Ambient pressure", "hPa", "unsigned int", 10, 256, 0, "AMBP", 1},
+    {0x4201, "Ambient pressure", "bar", "unsigned int", 0.01, 256, 0, "AMBP", 2},
     {0x4205, "Boost pressure", "bar", "unsigned int", 0.02, 256, 0, "BSTP", 2},
     {0x4206, "Mass flow through throttle valve bank 1", "kg/h", "unsigned int", 1, 32, 0, "MAF1", 0},
     {0x4300, "Coolant temperature", "C", "unsigned char", 0.75, 1, -48, "CLNT", 0},

@@ -1,19 +1,22 @@
-#include "display_manager.h"
+#include "ui/display_manager.h"
+#include "ui/icons.h"
+#include "config/hardware_config.h"
+#include "config/timing_config.h"
+#include "app/device_state.h"
+#include "data/profiles.h"
+#include "obd/dtc.h"
+#include "obd/pid_database.h"
+#include "obd/obd_poller.h"
+#include "ble/ble_manager.h"
 #include <Wire.h>
 #include <string.h>
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
-OBDParameter *findParamByPid(uint16_t pid);
-
-extern DeviceState deviceState;
-extern volatile uint8_t currentPage;
-extern volatile boolean connected;
 
 static uint32_t scrollLastMs = 0;
 static uint16_t scrollOffset = 0;
 static uint8_t scrollPage = 0xFF;
-static const uint32_t SCROLL_PERIOD_MS = 30;
 // Главное меню: 3 пункта
 static const char *mainMenuItems[] = {"PROFILES", "ERRORS", "EXIT"};
 
@@ -103,7 +106,7 @@ static void drawStatusBar()
     }
     else
     {
-        const char *sep = "   ";
+        const char *sep = "    ";
         const uint8_t sepLen = 5;
         const uint8_t sepW = sepLen * charW;
         const uint16_t fullW = (uint16_t)labelW + sepW;
@@ -170,14 +173,20 @@ static void drawStatusBar()
 
 static void formatValue(char *buf, size_t sz, OBDParameter *param)
 {
-    if (param->value < -200.0f)
+    if (!paramHasValue(*param))
+    {
         snprintf(buf, sz, "---");
-    else if (param->decimals == 0)
-        snprintf(buf, sz, "%.0f", param->value);
+        return;
+    }
+
+    float v = paramDisplayValue(*param);
+
+    if (param->decimals == 0)
+        snprintf(buf, sz, "%.0f", v);
     else if (param->decimals == 1)
-        snprintf(buf, sz, "%.1f", param->value);
+        snprintf(buf, sz, "%.1f", v);
     else
-        snprintf(buf, sz, "%.2f", param->value);
+        snprintf(buf, sz, "%.2f", v);
 }
 
 static void drawRow(OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
@@ -346,7 +355,7 @@ static void drawLayout4(DisplayPage &page)
     }
 }
 
-void drawMenuMain()
+static void drawMenuMain()
 {
     display.setTextSize(1);
     display.setCursor(0, 0);
@@ -375,7 +384,7 @@ void drawMenuMain()
     }
 }
 
-void drawMenuProfiles()
+static void drawMenuProfiles()
 {
     display.setTextSize(1);
     display.setCursor(0, 0);
@@ -385,7 +394,7 @@ void drawMenuProfiles()
     const uint8_t lineH = 11;
     const uint8_t y0 = 12;
     uint8_t visible = (64 - y0) / lineH;
-    uint8_t total = totalProfiles + 1;   // +1 для BACK
+    uint8_t total = totalProfiles + 1; // +1 для BACK
 
     uint8_t first = 0;
     if (menuCursor >= visible)
@@ -399,7 +408,11 @@ void drawMenuProfiles()
         if (idx == menuCursor)
         {
             bool on = (millis() / MENU_BLINK_MS) % 2;
-            if (on) { display.setCursor(0, y); display.print(">"); }
+            if (on)
+            {
+                display.setCursor(0, y);
+                display.print(">");
+            }
         }
 
         if (idx < totalProfiles)
@@ -419,7 +432,7 @@ void drawMenuProfiles()
     }
 }
 
-void drawMenuErrors()
+static void drawMenuErrors()
 {
     display.setTextSize(1);
     display.setCursor(0, 0);
@@ -474,7 +487,7 @@ void drawMenuErrors()
     display.print("BACK");
 }
 
-void drawMenuErrorResult()
+static void drawMenuErrorResult()
 {
     display.setTextSize(1);
     display.setCursor(0, 0);

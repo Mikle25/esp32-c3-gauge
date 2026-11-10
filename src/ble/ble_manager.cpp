@@ -1,6 +1,8 @@
-#include "ble_manager.h"
-#include "config.h"
-#include "obd_parameters.h"
+#include "ble/ble_manager.h"
+#include "config/ble_config.h"
+#include "config/timing_config.h"
+#include "hal/led.h"
+#include "obd/obd_poller.h"
 
 static BLEUUID advertiseUUID(BLE_ADVERTISE_UUID);
 static BLEUUID targetServiceUUID(BLE_SERVICE_UUID);
@@ -17,22 +19,6 @@ String vLinkerBuffer = "";
 String vLinkerRxLog = "";
 String lastVLinkerLine = "";
 volatile bool commandReady = false;
-
-extern void onPollResponseReceived();
-
-uint8_t hexToByte(char high, char low)
-{
-    auto toNibble = [](char c) -> uint8_t
-    {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        return 0;
-    };
-    return (toNibble(high) << 4) | toNibble(low);
-}
-
-void parseVLinkerResponse(String line);
 
 static void notifyCallback(BLERemoteCharacteristic *ch, uint8_t *pData, size_t length, bool isNotify)
 {
@@ -91,7 +77,8 @@ class MyAdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
         if (adv.haveServiceUUID() && adv.getServiceUUID().equals(advertiseUUID))
         {
             BLEDevice::getScan()->stop();
-            if (myDevice != nullptr) delete myDevice;
+            if (myDevice != nullptr)
+                delete myDevice;
             myDevice = new BLEAdvertisedDevice(adv);
             doConnect = true;
             Serial.printf("[BLE SCAN] >>> vLinker found, RSSI=%d\n", adv.getRSSI());
@@ -118,9 +105,21 @@ static void onScanComplete(BLEScanResults results) { scanComplete = true; }
 
 void restartScan()
 {
-    if (scanActive) { BLEDevice::getScan()->stop(); scanActive = false; }
-    if (myDevice != nullptr) { delete myDevice; myDevice = nullptr; }
-    if (pClient != nullptr) { delete pClient; pClient = nullptr; }
+    if (scanActive)
+    {
+        BLEDevice::getScan()->stop();
+        scanActive = false;
+    }
+    if (myDevice != nullptr)
+    {
+        delete myDevice;
+        myDevice = nullptr;
+    }
+    if (pClient != nullptr)
+    {
+        delete pClient;
+        pClient = nullptr;
+    }
     pRemoteCharacteristic = nullptr;
     connected = false;
     doConnect = false;
@@ -135,9 +134,18 @@ void restartScan()
 
 bool isScanComplete()
 {
-    if (!scanActive) return true;
-    if (doConnect) { scanActive = false; return true; }
-    if (scanComplete) { scanActive = false; return true; }
+    if (!scanActive)
+        return true;
+    if (doConnect)
+    {
+        scanActive = false;
+        return true;
+    }
+    if (scanComplete)
+    {
+        scanActive = false;
+        return true;
+    }
     if (millis() - scanStartTime >= (SCAN_TIME_SECONDS * 1000UL))
     {
         BLEDevice::getScan()->stop();
@@ -164,7 +172,12 @@ bool startBLEConnect()
 
 static bool doSingleConnect()
 {
-    if (pClient != nullptr) { pClient->disconnect(); delete pClient; pClient = nullptr; }
+    if (pClient != nullptr)
+    {
+        pClient->disconnect();
+        delete pClient;
+        pClient = nullptr;
+    }
 
     Serial.println("[CONNECT] Creating BLE client...");
     pClient = BLEDevice::createClient();
@@ -212,11 +225,13 @@ static bool doSingleConnect()
 
 bool processConnectAttempts()
 {
-    if (!connectInProgress) return false;
+    if (!connectInProgress)
+        return false;
 
     if (connectPauseStart > 0)
     {
-        if (millis() - connectPauseStart < BLE_CONNECT_PAUSE_MS) return true;
+        if (millis() - connectPauseStart < BLE_CONNECT_PAUSE_MS)
+            return true;
         connectPauseStart = 0;
     }
 
@@ -245,7 +260,8 @@ bool getConnectResult() { return connectResult; }
 
 bool sendCommandAndWait(const String &cmd, int timeoutMs)
 {
-    if (!connected || pRemoteCharacteristic == nullptr) return false;
+    if (!connected || pRemoteCharacteristic == nullptr)
+        return false;
     commandReady = false;
     vLinkerRxLog = "";
     String payload = cmd + "\r";
@@ -255,13 +271,14 @@ bool sendCommandAndWait(const String &cmd, int timeoutMs)
     unsigned long start = millis();
     while (!commandReady && (millis() - start < timeoutMs))
         delay(1);
-    Serial.printf("[TX '%s'] ready=%d raw='%s'\n", cmd.c_str(), vLinkerRxLog.c_str());
+    Serial.printf("[TX '%s'] ready=%d raw='%s'\n", cmd.c_str(), (int)commandReady, vLinkerRxLog.c_str());
     return commandReady;
 }
 
 bool pRemoteCharacteristicWrite(const uint8_t *data, size_t len)
 {
-    if (!connected || pRemoteCharacteristic == nullptr) return false;
+    if (!connected || pRemoteCharacteristic == nullptr)
+        return false;
     pRemoteCharacteristic->writeValue((uint8_t *)data, len, false);
     return true;
 }

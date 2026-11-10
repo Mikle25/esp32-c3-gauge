@@ -1,0 +1,30 @@
+#pragma once
+
+// Тайминги приложения (мс, если не указано иное).
+
+// Светодиод и кнопки
+constexpr unsigned long LED_BLINK_INTERVAL      = 250;
+constexpr unsigned long DEBOUNCE_DELAY_MS       = 200;
+constexpr unsigned long PROFILE_LONG_PRESS_MS   = 1000;
+constexpr unsigned long MENU_BLINK_MS           = 400;
+
+// Дисплей
+constexpr unsigned long DISPLAY_FRAME_MS        = 33;
+constexpr unsigned long SCROLL_PERIOD_MS        = 30;
+
+// BLE
+constexpr int           SCAN_TIME_SECONDS       = 5;     // секунды
+constexpr int           BLE_CONNECT_RETRIES     = 3;
+constexpr unsigned long BLE_CONNECT_PAUSE_MS    = 2000;
+constexpr unsigned long RESCAN_DELAY_MS         = 15000;
+
+// OBD
+constexpr unsigned long PID_POLL_INTERVAL       = 100;
+constexpr unsigned long PID_RESPONSE_TIMEOUT_MS = 1000;
+constexpr unsigned long TESTER_PRESENT_INTERVAL = 4000;
+constexpr unsigned long AMBIENT_POLL_INTERVAL_MS = 10UL * 60UL * 1000UL;
+constexpr unsigned long AMBIENT_POLL_TIMEOUT_MS = 1000;
+constexpr unsigned long DTC_SCAN_TIMEOUT_MS     = 2000;
+
+// Питание
+constexpr unsigned long ACTIVE_SLEEP_TIMEOUT_MS = 3600000UL;
