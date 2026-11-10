@@ -81,6 +81,7 @@ void initObdDatabase()
     p.smoothFilter = true;
     p.decimals     = e.decimals;
     p.service      = UDS_SERVICE_READ;
+    p.okCount = p.missCount = p.lastUpdateMs = 0;
     p.gauge        = isGaugePid(e.pid);
     if (e.pid == AMBIENT_PID)
       p.smoothFilter = false; // кэш атмосферы — без сглаживания

@@ -1,3 +1,4 @@
+#include "hal/log.h"
 #include "app/input_handler.h"
 #include <Arduino.h>
 #include "app/device_state.h"
@@ -60,7 +61,7 @@ static void selectProfile(unsigned long now)
     sendNextPollGroup();
     lastPidPollTime = now;
   }
-  Serial.printf("[PROFILE] -> %s\n", profiles[currentProfile].name);
+  LOGI("PROFILE", "-> %s", profiles[currentProfile].name);
 }
 
 static void goToMenu(MenuScreen screen)
@@ -135,7 +136,7 @@ static void handleLongPress(unsigned long now)
   menuCursor = 0;
   pageButtonPressed = false;
   lastPageDebounceMs = now;
-  Serial.println("[MENU] open");
+  LOGI("MENU", "open");
 }
 
 static void handleShortClick(unsigned long now)

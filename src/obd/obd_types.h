@@ -26,4 +26,9 @@ struct OBDParameter
     uint8_t decimals;
     uint8_t service;
     bool gauge; // заполняется из data/gauge_pids.h
+
+    // диагностика
+    uint32_t okCount;        // сколько раз значение получено
+    uint32_t missCount;      // сколько раз PID не пришёл в ответе
+    uint32_t lastUpdateMs;   // millis() последнего обновления
 };

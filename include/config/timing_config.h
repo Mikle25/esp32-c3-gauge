@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 
 // Тайминги приложения (мс, если не указано иное).
 
@@ -28,3 +29,8 @@ constexpr unsigned long DTC_SCAN_TIMEOUT_MS     = 2000;
 
 // Питание
 constexpr unsigned long ACTIVE_SLEEP_TIMEOUT_MS = 3600000UL;
+
+// Адаптер vLinker
+constexpr unsigned long INIT_CMD_TIMEOUT_MS     = 1500;  // ожидание ответа на одну команду инициализации
+constexpr unsigned long CONNECT_SETTLE_MS       = 200;   // пауза после подключения перед init
+constexpr uint8_t       MAX_LINK_TIMEOUTS       = 10;    // подряд таймаутов ответа → считаем связь потерянной

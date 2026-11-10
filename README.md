@@ -13,7 +13,7 @@ include/config/        Все настраиваемые константы (con
 src/
   main.cpp             setup/loop + конечный автомат состояний подключения
   app/                 логика приложения: кнопки/меню (input_handler), сон (power)
-  ble/                 BLE-клиент: сканирование, подключение, обмен с vLinker
+  ble/                 ble_transport (скан, подключение, приём строк), vlinker_adapter (init AT-команд)
   obd/                 PID-база, опрос и разбор ответов (obd_poller), DTC
   data/                данные: таблица PID B48 (генерируется из CSV), профили/страницы
   ui/                  отрисовка на OLED, меню, иконки

@@ -7,7 +7,20 @@ void resetPollQueue();
 bool sendNextPollGroup();
 void clearPageValues(uint8_t pageIdx);
 bool isAwaitingPollResponse();
-void onPollResponseReceived(); // вызывается BLE-слоем по завершении ответа
+// Обработчик строки ответа адаптера: регистрируется в BLE-транспорте (bleSetLineHandler)
+void onAdapterLine(const String &line);
+
+// Диагностика: счётчики запросов/ответов и периодический вывод в лог
+struct ObdStats
+{
+    uint32_t requests, responses, timeouts, negative, unparsed;
+    uint32_t latencySumMs, latencyMaxMs;
+};
+void logPollStats();
+
+// Контроль связи: много таймаутов подряд = адаптер молчит
+bool obdLinkLost();
+void resetLinkMonitor();
 
 void pausePidPolling();
 void resumePidPolling();

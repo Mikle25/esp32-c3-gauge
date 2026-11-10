@@ -7,7 +7,7 @@
 #include "obd/dtc.h"
 #include "obd/pid_database.h"
 #include "obd/obd_poller.h"
-#include "ble/ble_manager.h"
+#include "ble/ble_transport.h"
 #include <Wire.h>
 #include <string.h>
 

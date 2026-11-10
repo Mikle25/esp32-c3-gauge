@@ -1,5 +1,6 @@
+#include "hal/log.h"
 #include "obd/dtc.h"
-#include "ble/ble_manager.h"
+#include "ble/ble_transport.h"
 #include "config/timing_config.h"
 #include "obd/obd_poller.h"
 
@@ -28,7 +29,7 @@ bool requestDTCs()
   dtcScanStartMs = millis();
 
   // 19 02 FF — ReportDTCByStatusMask, все статусы
-  Serial.println("[DTC] request '1902FF'");
+  LOGI("DTC", "request '1902FF'");
   sendObdRequest("1902FF");
   return true;
 }
@@ -36,6 +37,7 @@ bool requestDTCs()
 void parseDTCResponse(const String &line)
 {
   // line без пробелов, например "5902FF2A82000829DC0008..."
+  LOGI("DTC", "raw response '%s'", line.c_str());
   int idx = line.indexOf("5902");
   if (idx == -1)
     return;
@@ -56,9 +58,9 @@ void parseDTCResponse(const String &line)
   dtcScanDone = true;
   resumePidPolling();
 
-  Serial.printf("[DTC] parsed %d codes\n", dtcCount);
+  LOGI("DTC", "parsed %d codes", dtcCount);
   for (uint8_t i = 0; i < dtcCount; i++)
-    Serial.printf("  %06X status=%02X\n", dtcList[i].code, dtcList[i].status);
+    LOGI("DTC", "  #%u %06X status=%02X", i, dtcList[i].code, dtcList[i].status);
 }
 
 void checkDtcTimeout()
@@ -68,6 +70,6 @@ void checkDtcTimeout()
     dtcScanActive = false;
     dtcScanDone = true; // UI покажет "нет ответа"
     resumePidPolling();
-    Serial.println("[DTC] timeout");
+    LOGW("DTC", "timeout");
   }
 }
