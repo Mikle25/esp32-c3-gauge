@@ -1,0 +1,19 @@
+#pragma once
+#include <stdint.h>
+
+// Состояние меню — общее для всех дисплеев (меняется из app/input_handler).
+enum MenuScreen
+{
+    MENU_MAIN,
+    MENU_PROFILES,
+    MENU_ERRORS,
+    MENU_ERROR_RESULT
+};
+
+extern bool menuActive;
+extern MenuScreen menuScreen;
+extern uint8_t menuCursor;
+extern uint8_t errorListCursor;
+
+constexpr uint8_t MAIN_MENU_COUNT = 3;
+extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, EXIT

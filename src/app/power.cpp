@@ -4,15 +4,11 @@
 #include "esp_sleep.h"
 #include "config/hardware_config.h"
 #include "hal/led.h"
-#include "ui/display_manager.h"
+#include "ui/display.h"
 
 void goToSleep()
 {
-  display.clearDisplay();
-  display.setTextSize(1);
-  display.setCursor(0, 20);
-  display.print("SLEEP MODE...");
-  display.display();
+  showDisplayMessage("SLEEP MODE...");
   ledOff();
   delay(2000);
 

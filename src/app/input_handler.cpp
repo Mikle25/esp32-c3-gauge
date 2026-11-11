@@ -7,7 +7,8 @@
 #include "data/profiles.h"
 #include "obd/dtc.h"
 #include "obd/obd_poller.h"
-#include "ui/display_manager.h"
+#include "ui/display.h"
+#include "ui/menu_state.h"
 
 volatile bool pageChanged = false;
 unsigned long lastUserActivityTime = 0;
@@ -31,7 +32,7 @@ void initInput()
   lastUserActivityTime = millis();
 }
 
-// ---- GPIO7: переключение страниц (в меню игнорируется) ----
+// ---- страницы: переключение страниц (в меню игнорируется) ----
 static void handlePageButton(unsigned long now)
 {
   if (!pageButtonPressed)
@@ -47,7 +48,7 @@ static void handlePageButton(unsigned long now)
   pageChanged = true;
 }
 
-// ---- GPIO4: удержание в меню = выбор ----
+// ---- профиль-кнопка: удержание в меню = выбор ----
 static void selectProfile(unsigned long now)
 {
   currentProfile = menuCursor;
@@ -99,7 +100,7 @@ static void menuSelect(unsigned long now)
   }
 }
 
-// ---- GPIO4: короткий клик в меню = курсор вниз ----
+// ---- профиль-кнопка: короткий клик в меню = курсор вниз ----
 static void menuNext()
 {
   switch (menuScreen)

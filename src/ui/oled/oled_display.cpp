@@ -1,41 +1,27 @@
-#include "ui/display_manager.h"
-#include "ui/icons.h"
+#include "ui/oled/oled_display.h"
+#include "config/display_config.h"
+
+#if defined(DISPLAY_OLED)
+
+#include "ui/oled/icons.h"
+#include "ui/menu_state.h"
+#include "ui/ui_common.h"
 #include "config/hardware_config.h"
 #include "config/timing_config.h"
-#include "app/device_state.h"
 #include "data/profiles.h"
 #include "obd/dtc.h"
 #include "obd/pid_database.h"
-#include "obd/obd_poller.h"
-#include "ble/ble_transport.h"
+#include <Arduino.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 #include <Wire.h>
 #include <string.h>
 
-Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
-
+static Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
 static uint32_t scrollLastMs = 0;
 static uint16_t scrollOffset = 0;
 static uint8_t scrollPage = 0xFF;
-// Главное меню: 3 пункта
-static const char *mainMenuItems[] = {"PROFILES", "ERRORS", "EXIT"};
-
-MenuScreen menuScreen = MENU_MAIN;
-uint8_t errorListCursor = 0;
-
-bool menuActive = false;
-uint8_t menuCursor = 0;
-const uint8_t MAIN_MENU_COUNT = 3;
-
-void initDisplay()
-{
-    Wire.begin(I2C_SDA, I2C_SCL);
-    Wire.setClock(400000);
-    if (!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS))
-        for (;;)
-            ;
-}
-
 static uint8_t textWidth(const char *str, uint8_t size)
 {
     uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12
@@ -44,7 +30,7 @@ static uint8_t textWidth(const char *str, uint8_t size)
     return strlen(str) * charW;
 }
 
-void showBootLogo()
+static void drawBootLogo()
 {
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
@@ -65,11 +51,11 @@ void showBootLogo()
 
 static const unsigned char *getStatusIcon()
 {
-    if (connected)
-        return icon_check;
-    switch (deviceState)
+    switch (getLinkStatus())
     {
-    case STATE_WAIT_RESCAN:
+    case LINK_CONNECTED:
+        return icon_check;
+    case LINK_WAITING:
         return icon_sleep;
     default:
         return icon_search;
@@ -171,25 +157,7 @@ static void drawStatusBar()
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 }
 
-static void formatValue(char *buf, size_t sz, OBDParameter *param)
-{
-    if (!paramHasValue(*param))
-    {
-        snprintf(buf, sz, "---");
-        return;
-    }
-
-    float v = paramDisplayValue(*param);
-
-    if (param->decimals == 0)
-        snprintf(buf, sz, "%.0f", v);
-    else if (param->decimals == 1)
-        snprintf(buf, sz, "%.1f", v);
-    else
-        snprintf(buf, sz, "%.2f", v);
-}
-
-static void drawRow(OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
+static void drawRow(const OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
 {
     char buf[16];
     formatValue(buf, sizeof(buf), p);
@@ -371,7 +339,7 @@ static void drawMenuMain()
 
         if (i == menuCursor)
         {
-            bool on = (millis() / MENU_BLINK_MS) % 2;
+            bool on = blinkPhaseOn();
             if (on)
             {
                 display.setCursor(0, y);
@@ -407,7 +375,7 @@ static void drawMenuProfiles()
 
         if (idx == menuCursor)
         {
-            bool on = (millis() / MENU_BLINK_MS) % 2;
+            bool on = blinkPhaseOn();
             if (on)
             {
                 display.setCursor(0, y);
@@ -462,7 +430,7 @@ static void drawMenuErrors()
     // SCAN
     if (menuCursor == 0)
     {
-        bool on = (millis() / MENU_BLINK_MS) % 2;
+        bool on = blinkPhaseOn();
         if (on)
         {
             display.setCursor(0, y);
@@ -476,7 +444,7 @@ static void drawMenuErrors()
     y += lineH;
     if (menuCursor == 1)
     {
-        bool on = (millis() / MENU_BLINK_MS) % 2;
+        bool on = blinkPhaseOn();
         if (on)
         {
             display.setCursor(0, y);
@@ -519,7 +487,7 @@ static void drawMenuErrorResult()
 
         if (idx == errorListCursor)
         {
-            bool on = (millis() / MENU_BLINK_MS) % 2;
+            bool on = blinkPhaseOn();
             if (on)
             {
                 display.setCursor(0, y);
@@ -528,24 +496,18 @@ static void drawMenuErrorResult()
         }
 
         // Показываем только 4 hex-символа (старшие 2 байта), т.к. третий обычно 00
-        uint16_t shortCode = (uint16_t)(dtcList[idx].code >> 8);
         char buf[8];
-        snprintf(buf, sizeof(buf), "%04X", shortCode);
+        snprintf(buf, sizeof(buf), "%04X", dtcShortCode(idx));
         display.setCursor(10, y);
         display.print(buf);
 
         // Статус: C = confirmed (bit3), P = pending (bit2)
-        char st = ' ';
-        if (dtcList[idx].status & 0x08)
-            st = 'C';
-        else if (dtcList[idx].status & 0x04)
-            st = 'P';
         display.setCursor(50, y);
-        display.print(st);
+        display.print(dtcStatusChar(idx));
     }
 }
 
-void drawMenu()
+static void drawMenu()
 {
     switch (menuScreen)
     {
@@ -564,7 +526,7 @@ void drawMenu()
     }
 }
 
-void updateDisplay()
+static void drawFrame()
 {
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
@@ -599,3 +561,36 @@ void updateDisplay()
     }
     display.display();
 }
+// ============================================================
+//  IDisplay
+// ============================================================
+void OledDisplay::begin()
+{
+    Wire.begin(I2C_SDA, I2C_SCL);
+    Wire.setClock(400000);
+    if (!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS))
+        for (;;)
+            ;
+}
+
+void OledDisplay::showBootLogo()
+{
+    drawBootLogo();
+}
+
+void OledDisplay::showMessage(const char *text)
+{
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(0, 20);
+    display.print(text);
+    display.display();
+}
+
+void OledDisplay::render()
+{
+    drawFrame();
+}
+
+#endif // DISPLAY_OLED

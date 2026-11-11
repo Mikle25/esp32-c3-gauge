@@ -14,7 +14,8 @@
 #include "obd/dtc.h"
 #include "obd/obd_poller.h"
 #include "obd/pid_database.h"
-#include "ui/display_manager.h"
+#include "ui/display.h"
+#include "ui/menu_state.h"
 
 DeviceState deviceState = STATE_SCANNING;
 static unsigned long stateEnterTime = 0;
