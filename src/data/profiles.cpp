@@ -6,9 +6,9 @@
 // ============================================================
 
 static DisplayPage pagesDaily[] = {
-    {"RPM SPEED", {0x4807, 0x4AB1, 0x4300, 0x5822}},
+    {"RPM / SPEED / TEMP", {0x4807, 0x4AB1, 0x4300, 0x5822}},
     {"TEMPS COOL/OIL/8HP/IAT", {0x4300, 0x5822, 0x4650, 0x580F}},
-    {"BOOST TGT/ACT PEDL", {0x4AB0, 0x4205, 0x480B, 0x0000}},
+    {"BOOST ACT PEDL", {0x4AB0, 0x4205, 0x480B, 0x0000}},
     {"LEVEL FUEL ", {0x583B, 0x0000, 0x0000, 0x0000}},
 };
 

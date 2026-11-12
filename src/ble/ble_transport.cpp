@@ -3,15 +3,13 @@
 #include "config/ble_config.h"
 #include "config/timing_config.h"
 
-static BLEUUID advertiseUUID(BLE_ADVERTISE_UUID);
-static BLEUUID targetServiceUUID(BLE_SERVICE_UUID);
-static BLEUUID targetCharUUID(BLE_CHAR_UUID);
 
 volatile bool doConnect = false;
 volatile bool connected = false;
 
 static BLEAdvertisedDevice *myDevice = nullptr;
-static BLERemoteCharacteristic *pRemoteCharacteristic = nullptr;
+static BLERemoteCharacteristic *pRemoteCharacteristic = nullptr; // notify (RX)
+static BLERemoteCharacteristic *pWriteCharacteristic = nullptr;  // write (TX)
 static BLEClient *pClient = nullptr;
 
 static BleLineHandler lineHandler = nullptr;
@@ -165,14 +163,15 @@ static void notifyCallback(BLERemoteCharacteristic *, uint8_t *pData, size_t len
 // ============================================================
 bool bleSendLine(const String &cmd)
 {
-    if (!connected || pRemoteCharacteristic == nullptr)
+    if (!connected || pWriteCharacteristic == nullptr)
         return false;
     responseReady = false;
     responseLog = "";
     lastTxMs = millis();
     LOGI("TX", "'%s'", cmd.c_str());
     String payload = cmd + "\r";
-    pRemoteCharacteristic->writeValue((uint8_t *)payload.c_str(), payload.length(), false);
+    bool withResponse = !pWriteCharacteristic->canWriteNoResponse();
+    pWriteCharacteristic->writeValue((uint8_t *)payload.c_str(), payload.length(), withResponse);
     return true;
 }
 
@@ -191,20 +190,39 @@ class ClientCallback : public BLEClientCallbacks
 };
 static ClientCallback clientCallback;
 
+static bool isObdAdapter(BLEAdvertisedDevice &adv)
+{
+    if (adv.haveServiceUUID())
+    {
+        for (const char *u : BLE_KNOWN_ADV_UUIDS)
+            if (adv.isAdvertisingService(BLEUUID(u)))
+                return true;
+    }
+    if (adv.haveName())
+    {
+        String name = String(adv.getName().c_str());
+        name.toLowerCase();
+        for (const char *h : BLE_NAME_HINTS)
+            if (name.indexOf(h) >= 0)
+                return true;
+    }
+    return false;
+}
+
 class AdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
 {
     void onResult(BLEAdvertisedDevice adv)
     {
         if (doConnect)
             return; // уже нашли
-        if (adv.haveServiceUUID() && adv.getServiceUUID().equals(advertiseUUID))
+        if (isObdAdapter(adv))
         {
             BLEDevice::getScan()->stop();
             if (myDevice != nullptr)
                 delete myDevice;
             myDevice = new BLEAdvertisedDevice(adv);
             doConnect = true; // флаг ставим последним
-            LOGI("BLE_SCAN", "vLinker found, RSSI=%d", adv.getRSSI());
+            LOGI("BLE_SCAN", "OBD adapter found: %s, RSSI=%d", adv.getName().c_str(), adv.getRSSI());
         }
     }
 };
@@ -247,6 +265,7 @@ void restartScan()
         pClient = nullptr;
     }
     pRemoteCharacteristic = nullptr;
+    pWriteCharacteristic = nullptr;
     connected = false;
     doConnect = false;
     rxClear();
@@ -304,6 +323,7 @@ static bool doSingleConnect()
         pClient = nullptr;
     }
     pRemoteCharacteristic = nullptr;
+    pWriteCharacteristic = nullptr;
 
     LOGI("CONNECT", "Creating BLE client...");
     pClient = BLEDevice::createClient();
@@ -316,21 +336,60 @@ static bool doSingleConnect()
     }
     LOGI("CONNECT", "Connected! Getting service...");
 
-    BLERemoteService *pRemoteService = pClient->getService(targetServiceUUID);
-    if (pRemoteService == nullptr)
+    pWriteCharacteristic = nullptr;
+    pRemoteCharacteristic = nullptr;
+
+    // Динамическое определение: ищем характеристики notify + write в любом сервисе
     {
-        LOGE("CONNECT", "FAILED: service not found");
-        pClient->disconnect();
-        return false;
+        LOGI("CONNECT", "Discovering characteristics...");
+        BLERemoteCharacteristic *notifyC = nullptr, *writeC = nullptr, *bothC = nullptr;
+        auto *services = pClient->getServices();
+        if (services != nullptr)
+        {
+            for (auto &sv : *services)
+            {
+                String id = String(sv.first.c_str());
+                id.toLowerCase();
+                // пропускаем стандартные GAP/GATT/DeviceInfo
+                if (id.startsWith("00001800") || id.startsWith("00001801") || id.startsWith("0000180a"))
+                    continue;
+                auto *chars = sv.second->getCharacteristics();
+                if (chars == nullptr)
+                    continue;
+                for (auto &ch : *chars)
+                {
+                    BLERemoteCharacteristic *c = ch.second;
+                    bool w = c->canWrite() || c->canWriteNoResponse();
+                    bool n = c->canNotify();
+                    if (w && n && bothC == nullptr)
+                        bothC = c;
+                    else if (n && notifyC == nullptr)
+                        notifyC = c;
+                    else if (w && writeC == nullptr)
+                        writeC = c;
+                }
+                if (bothC || (notifyC && writeC))
+                    break; // нашли в этом сервисе
+            }
+        }
+        if (bothC)
+            pRemoteCharacteristic = pWriteCharacteristic = bothC;
+        else if (notifyC && writeC)
+        {
+            pRemoteCharacteristic = notifyC;
+            pWriteCharacteristic = writeC;
+        }
     }
 
-    pRemoteCharacteristic = pRemoteService->getCharacteristic(targetCharUUID);
-    if (pRemoteCharacteristic == nullptr)
+    if (pRemoteCharacteristic == nullptr || pWriteCharacteristic == nullptr)
     {
-        LOGE("CONNECT", "FAILED: characteristic not found");
+        LOGE("CONNECT", "FAILED: no suitable characteristics");
+        pRemoteCharacteristic = pWriteCharacteristic = nullptr;
         pClient->disconnect();
         return false;
     }
+    LOGI("CONNECT", "RX char=%s TX char=%s", pRemoteCharacteristic->getUUID().toString().c_str(),
+         pWriteCharacteristic->getUUID().toString().c_str());
 
     if (pRemoteCharacteristic->canNotify())
     {

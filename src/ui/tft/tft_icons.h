@@ -19,6 +19,20 @@ enum IconType : uint8_t
     ICON_FUEL,      // колонка — топливо
     ICON_BATTERY,   // аккумулятор
     ICON_SPEED,     // спидометр
+    ICON_RPM,       // тахометр — обороты
+    ICON_THROTTLE,  // педаль газа
+    ICON_LAMBDA,    // λ — лямбда-зонд / смесь
+    ICON_CATALYST,  // катализатор
+    ICON_MAF,       // поток воздуха (MAF)
+    ICON_RAIL,      // топливная рейка / форсунка — давление топлива
+    ICON_TEMP,      // универсальный термометр
+    ICON_PRESSURE,  // манометр
+    ICON_OIL_LEVEL, // масло с уровнем (щуп)
+    ICON_ENGINE,    // двигатель
+    ICON_TRIM,      // коррекция топлива (±)
+    ICON_VOLTAGE,   // молния — напряжение
+    ICON_LOAD,      // нагрузка двигателя
+    ICON_AMBIENT,   // наружная температура / атм. давление
 };
 
 lv_obj_t *iconCreate(lv_obj_t *parent);

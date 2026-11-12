@@ -86,6 +86,18 @@ void thermometer(const Ctx &c, float cx, float top, float bottomY)
     disc(c, cx, bottomY - 2, 4.5f);
 }
 
+void tri(const Ctx &c, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+    lv_draw_triangle_dsc_t t;
+    lv_draw_triangle_dsc_init(&t);
+    t.bg_color = c.col;
+    t.bg_opa = LV_OPA_COVER;
+    t.p[0].x = X(c, x1); t.p[0].y = Y(c, y1);
+    t.p[1].x = X(c, x2); t.p[1].y = Y(c, y2);
+    t.p[2].x = X(c, x3); t.p[2].y = Y(c, y3);
+    lv_draw_triangle(c.layer, &t);
+}
+
 void wave(const Ctx &c, float x, float y, float len)
 {
     float q = len / 4;
@@ -177,6 +189,131 @@ void drawIcon(const Ctx &c, IconType t)
         disc(c, 16, 19, 2.6f);
         break;
 
+    case ICON_RPM:
+        arc(c, 16, 17, 12, 2.4f, 150, 390);
+        for (int k = 0; k <= 4; k++)
+        {
+            float a = (150 + k * 60) * (float)M_PI / 180.0f;
+            line(c, 16 + 9.0f * cosf(a), 17 + 9.0f * sinf(a),
+                 16 + 12.0f * cosf(a), 17 + 12.0f * sinf(a), 2.0f, false);
+        }
+        line(c, 16, 17, 10, 10, 2.4f);
+        disc(c, 16, 17, 2.6f);
+        break;
+
+    case ICON_THROTTLE:
+        {
+            float p[] = {11, 3, 21, 3, 22, 21, 14, 29, 10, 29};
+            poly(c, p, 5, 2.4f);
+            line(c, 10, 29, 11, 3, 2.4f);
+            line(c, 14, 10, 19, 10, 2.0f);
+            line(c, 14, 15, 19, 15, 2.0f);
+        }
+        break;
+
+    case ICON_LAMBDA:
+        line(c, 9, 5, 23, 27, 2.8f);
+        line(c, 16, 16, 8, 27, 2.8f);
+        arc(c, 16, 16, 14, 1.6f, 0, 360);
+        break;
+
+    case ICON_CATALYST:
+        rect(c, 7, 8, 25, 24, 7, false);
+        line(c, 2, 16, 7, 16, 2.4f);
+        line(c, 25, 16, 30, 16, 2.4f);
+        line(c, 12, 11, 12, 21, 2.0f);
+        line(c, 16, 10, 16, 22, 2.0f);
+        line(c, 20, 11, 20, 21, 2.0f);
+        break;
+
+    case ICON_MAF:
+        for (int k = 0; k < 3; k++)
+        {
+            float y = 9.0f + k * 7.0f;
+            line(c, 3, y, 22, y, 2.4f);
+        }
+        tri(c, 22, 4, 30, 16, 22, 28);
+        break;
+
+    case ICON_RAIL:
+        rect(c, 3, 5, 29, 12, 3, false);          // рейка
+        for (int k = 0; k < 3; k++)
+        {
+            float x = 8.0f + k * 8.0f;
+            line(c, x, 12, x, 21, 2.4f);          // форсунки
+            tri(c, x - 2.5f, 21, x + 2.5f, 21, x, 28);
+        }
+        break;
+
+    case ICON_TEMP:
+        thermometer(c, 13, 3, 28);
+        line(c, 21, 8, 27, 8, 2.0f);
+        line(c, 21, 14, 27, 14, 2.0f);
+        line(c, 21, 20, 27, 20, 2.0f);
+        break;
+
+    case ICON_PRESSURE:
+        arc(c, 16, 15, 12, 2.4f, 0, 360);
+        line(c, 16, 15, 22, 9, 2.4f);
+        disc(c, 16, 15, 2.4f);
+        rect(c, 12, 27, 20, 30, 1, true);
+        break;
+
+    case ICON_OIL_LEVEL:
+        rect(c, 4, 4, 18, 28, 2, false);          // ёмкость
+        line(c, 4, 15, 18, 15, 2.0f);             // уровень
+        line(c, 24, 4, 24, 26, 2.4f);             // щуп
+        disc(c, 24, 27, 2.2f);
+        line(c, 7, 22, 15, 22, 2.0f);
+        break;
+
+    case ICON_ENGINE:
+        rect(c, 7, 10, 25, 24, 2, false);
+        rect(c, 11, 5, 21, 10, 0, true);
+        line(c, 2, 14, 7, 14, 2.4f);
+        line(c, 2, 14, 2, 22, 2.4f);
+        line(c, 25, 14, 30, 14, 2.4f);
+        line(c, 30, 14, 30, 22, 2.4f);
+        break;
+
+    case ICON_TRIM:
+        line(c, 9, 4, 9, 14, 2.4f);               // +
+        line(c, 4, 9, 14, 9, 2.4f);
+        line(c, 18, 9, 28, 9, 2.4f);              // −
+        {
+            float p[] = {4, 28, 11, 20, 17, 25, 28, 16};
+            poly(c, p, 4, 2.4f);
+        }
+        break;
+
+    case ICON_VOLTAGE:
+        tri(c, 18, 2, 7, 18, 16, 18);
+        tri(c, 14, 30, 25, 14, 16, 14);
+        break;
+
+    case ICON_LOAD:
+        arc(c, 16, 19, 12, 2.4f, 180, 360);
+        for (int k = 0; k < 4; k++)
+        {
+            float a = (195 + k * 50) * (float)M_PI / 180.0f;
+            line(c, 16 + 12.0f * cosf(a), 19 + 12.0f * sinf(a),
+                 16 + 8.0f * cosf(a), 19 + 8.0f * sinf(a), 2.4f, false);
+        }
+        line(c, 16, 28, 16, 19, 2.4f);
+        rect(c, 4, 26, 28, 29, 1, true);
+        break;
+
+    case ICON_AMBIENT:
+        thermometer(c, 10, 3, 28);
+        arc(c, 22, 14, 3.5f, 2.2f, 0, 360);      // солнце
+        for (int k = 0; k < 8; k++)
+        {
+            float a = k * 45.0f * (float)M_PI / 180.0f;
+            line(c, 22 + 6.5f * cosf(a), 14 + 6.5f * sinf(a),
+                 22 + 9.0f * cosf(a), 14 + 9.0f * sinf(a), 2.0f);
+        }
+        break;
+
     default:
         break;
     }
@@ -225,9 +362,15 @@ IconType iconForPid(uint16_t pid)
     case 0x4300:                                                       return ICON_COOLANT;
     case 0x4650:                                                       return ICON_GEARBOX;
     case 0x580F:                                                       return ICON_INTAKE;
-    case 0x583B: case 0x58EF: case 0x5837:                             return ICON_FUEL;
+    case 0x583B:                                                       return ICON_FUEL;
+    case 0x58EF: case 0x5837:                                          return ICON_RAIL;
     case 0x5853: case 0x583C: case 0x5854: case 0x586A:                return ICON_BATTERY;
     case 0x4AB1:                                                       return ICON_SPEED;
+    case 0x4807:                                                       return ICON_RPM;
+    case 0x480B:                                                       return ICON_THROTTLE;
+    case 0x4702: case 0x5849:                                          return ICON_LAMBDA;
+    case 0x5807: case 0x4A9D:                                          return ICON_TRIM;
+    case 0x5818:                                                       return ICON_MAF;
     default:                                                           return ICON_NONE;
     }
 }

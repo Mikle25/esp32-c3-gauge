@@ -127,20 +127,22 @@ static lv_obj_t *dividers[3];                 // две горизонтальн
 static lv_obj_t *linkDot;
 static lv_obj_t *overlay, *overlayTitle, *overlayDots[MAX_DOTS];
 
-// Ячейка: центр значения, шрифт, размер иконки (иконка над значением)
+// Ячейка: центр блока (иконка/единицы над значением), шрифт, размер иконки.
+// Блок центрируется по видимой высоте цифр, а не по строке шрифта.
+// Иконка ~ 0.75 высоты цифр: HUGE→26, LARGE→18, MEDIUM→16.
 struct Cell { int16_t x, y; const lv_font_t *font; int16_t icon; };
 static const Cell LAYOUTS[MAX_SLOTS + 1][MAX_SLOTS] = {
     /* 0 */ {},
-    /* 1 */ {{CX, 138, FONT_HUGE, 28}},
-    /* 2 */ {{CX, 78, FONT_HUGE, 24}, {CX, 172, FONT_HUGE, 24}},
-    /* 3 */ {{CX, 72, FONT_HUGE, 22}, {62, 170, FONT_LARGE, 22}, {178, 170, FONT_LARGE, 22}},
-    /* 4 */ {{62, 86, FONT_LARGE, 22}, {178, 86, FONT_LARGE, 22},
-             {62, 176, FONT_LARGE, 22}, {178, 176, FONT_LARGE, 22}},
-    /* 5 */ {{62, 64, FONT_MEDIUM, 18}, {178, 64, FONT_MEDIUM, 18},
-             {62, 134, FONT_MEDIUM, 18}, {178, 134, FONT_MEDIUM, 18}, {CX, 200, FONT_MEDIUM, 18}},
-    /* 6 */ {{62, 64, FONT_MEDIUM, 18}, {178, 64, FONT_MEDIUM, 18},
-             {62, 134, FONT_MEDIUM, 18}, {178, 134, FONT_MEDIUM, 18},
-             {84, 200, FONT_MEDIUM, 18}, {156, 200, FONT_MEDIUM, 18}},
+    /* 1 */ {{CX, 120, FONT_HUGE, 26}},
+    /* 2 */ {{CX, 66, FONT_HUGE, 26}, {CX, 174, FONT_HUGE, 26}},
+    /* 3 */ {{CX, 62, FONT_HUGE, 26}, {64, 158, FONT_LARGE, 18}, {176, 158, FONT_LARGE, 18}},
+    /* 4 */ {{64, 76, FONT_LARGE, 18}, {176, 76, FONT_LARGE, 18},
+             {64, 164, FONT_LARGE, 18}, {176, 164, FONT_LARGE, 18}},
+    /* 5 */ {{68, 60, FONT_MEDIUM, 16}, {172, 60, FONT_MEDIUM, 16},
+             {68, 124, FONT_MEDIUM, 16}, {172, 124, FONT_MEDIUM, 16}, {CX, 190, FONT_MEDIUM, 16}},
+    /* 6 */ {{68, 60, FONT_MEDIUM, 16}, {172, 60, FONT_MEDIUM, 16},
+             {68, 124, FONT_MEDIUM, 16}, {172, 124, FONT_MEDIUM, 16},
+             {84, 190, FONT_MEDIUM, 16}, {156, 190, FONT_MEDIUM, 16}},
 };
 
 // Разделители по числу значений (w = 0 — не показывать): 2 → горизонталь; 3–4 → горизонталь + вертикаль
@@ -148,32 +150,82 @@ struct Line { int16_t x, y, w, h; };
 static const Line DIVS[MAX_SLOTS + 1][3] = {
     /* 0 */ {{}, {}, {}},
     /* 1 */ {{}, {}, {}},
-    /* 2 */ {{20, 110, 200, 2}, {}, {}},
-    /* 3 */ {{24, 104, 192, 2}, {}, {119, 104, 2, 108}},
+    /* 2 */ {{20, 119, 200, 2}, {}, {}},
+    /* 3 */ {{24, 111, 192, 2}, {}, {119, 111, 2, 86}},
     /* 4 */ {{20, 119, 200, 2}, {}, {119, 26, 2, 188}},
     /* 5 */ {{24, 88, 192, 2}, {24, 160, 192, 2}, {119, 28, 2, 132}},
     /* 6 */ {{24, 88, 192, 2}, {24, 160, 192, 2}, {119, 28, 2, 184}},
 };
+
+static constexpr int16_t HEADER_GAP = 5;   // зазор между иконкой/единицами и цифрами
+
+// Видимые границы цифр относительно верха строки шрифта
+static void digitBounds(const lv_font_t *f, int16_t &top, int16_t &bot)
+{
+    lv_font_glyph_dsc_t g;
+    if (lv_font_get_glyph_dsc(f, &g, '0', 0))
+    {
+        int16_t baseline = lv_font_get_line_height(f) - f->base_line;
+        top = baseline - (g.ofs_y + g.box_h);
+        bot = baseline - g.ofs_y;
+    }
+    else
+    {
+        top = 0;
+        bot = lv_font_get_line_height(f);
+    }
+}
+
+// Смещение видимого центра цифр от центра строки (вниз — положительное)
+static int16_t visualCenterShift(const lv_font_t *f)
+{
+    int16_t t, b;
+    digitBounds(f, t, b);
+    return (t + b) / 2 - lv_font_get_line_height(f) / 2;
+}
+
+// Раскладка одной ячейки: блок «шапка + значение» центрируется в (C.x, C.y)
+static void placeSlot(Slot &sl, const Cell &C, bool hasIcon)
+{
+    int16_t vt, vb, st, sb;
+    digitBounds(C.font, vt, vb);
+    digitBounds(FONT_SMALL, st, sb);
+    int16_t valueH = vb - vt;
+    int16_t headH = hasIcon ? C.icon : (sb - st);
+    int16_t blockTop = C.y - (headH + HEADER_GAP + valueH) / 2;
+
+    int16_t headCy = blockTop + headH / 2;
+    int16_t valueCy = blockTop + headH + HEADER_GAP + valueH / 2;   // видимый центр цифр
+
+    lv_obj_align(sl.value, LV_ALIGN_CENTER, C.x - CX, valueCy - visualCenterShift(C.font) - CY);
+    lv_obj_align(sl.icon, LV_ALIGN_CENTER, C.x - CX, headCy - CY);
+    lv_obj_align(sl.units, LV_ALIGN_CENTER, C.x - CX, headCy - visualCenterShift(FONT_SMALL) - CY);
+}
 
 // ---------- дашборд RPM / SPEED / (температуры) ----------
 static constexpr uint16_t PID_RPM = 0x4807, PID_SPEED = 0x4AB1;
 
 // Параметры дизайна — крутите здесь
 static constexpr int16_t  RPM_MAX        = 8000;
-static constexpr int16_t  RPM_RED        = 7000;   // с этого значения вся дуга красная
-static constexpr int16_t  RPM_ARC_SIZE   = 226;    // диаметр
-static constexpr int16_t  RPM_ARC_WIDTH  = 14;
-static constexpr uint16_t ARC_SWEEP      = 216;    // 60% окружности
-static constexpr uint16_t ARC_START      = 90 + (360 - ARC_SWEEP) / 2; // разрыв снизу (162°)
+static constexpr int16_t  RPM_RED        = 7000;   // с этого значения засечки красные
+static constexpr int16_t  RPM_SCALE_SIZE = 236;    // диаметр шкалы
+static constexpr int16_t  RPM_TICK_STEP  = 200;    // об/мин на одну засечку
+static constexpr uint8_t  RPM_MAJOR_EVERY = 5;     // подпись каждые 1000 об/мин
+static constexpr int16_t  RPM_MAJOR_LEN  = 14;     // длина длинной засечки
+static constexpr int16_t  RPM_MINOR_LEN  = 8;
+static constexpr uint16_t SCALE_SWEEP    = 216;    // 60% окружности
+static constexpr uint16_t SCALE_ROTATION = 90 + (360 - SCALE_SWEEP) / 2; // разрыв снизу (162°)
 static constexpr int16_t  RPM_VAL_Y      = -42;    // смещения от центра экрана
 static constexpr int16_t  SPEED_VAL_Y    = 0;
-static constexpr int16_t  TEMP_ROW1_Y    = 44;     // температуры — столбиком
-static constexpr int16_t  TEMP_ROW2_Y    = 78;
+static constexpr int16_t  TEMP_ROW1_Y    = 58;     // температуры — столбиком
+static constexpr int16_t  TEMP_ROW2_Y    = 82;     // температуры — столбиком
 
 struct TempItem { lv_obj_t *cont, *icon, *value, *unit; };
-static lv_obj_t *dashRpmArc, *dashRpmVal, *dashSpeedVal, *dashSpeedUnit;
+static lv_obj_t *dashRpmScale, *dashRpmVal, *dashSpeedVal, *dashSpeedUnit;
 static TempItem dashTemp[2];
-static int16_t rpmDeg = 0;     // текущий угол заливки, 0..ARC_SWEEP (целые градусы)
+static lv_scale_section_t *rpmLitSec, *rpmZoneSec;
+static lv_style_t stBaseInd, stBaseItems, stLitInd, stLitItems, stZoneInd, stZoneItems;
+static int16_t rpmLitIdx = -1;   // сколько засечек подсвечено
 static bool rpmRed = false;
 
 static bool isDashPage(const DisplayPage &p)
@@ -181,52 +233,86 @@ static bool isDashPage(const DisplayPage &p)
     return p.paramPids[0] == PID_RPM && p.paramPids[1] == PID_SPEED;
 }
 
-// Дуга — собственный виджет: перерисовывается только сектор между старым и новым углом
-static void rpmArcDraw(lv_event_t *e)
+// Шкала оборотов на lv_scale: засечки до текущих оборотов подсвечиваются секцией,
+// перерисовка только когда значение переходит на новую засечку
+static void setRpmLit(int16_t idx, bool red)
 {
-    lv_obj_t *o = (lv_obj_t *)lv_event_get_target(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t a;
-    lv_obj_get_coords(o, &a);
-
-    lv_draw_arc_dsc_t d;
-    lv_draw_arc_dsc_init(&d);
-    d.center.x = a.x1 + RPM_ARC_SIZE / 2;
-    d.center.y = a.y1 + RPM_ARC_SIZE / 2;
-    d.radius = RPM_ARC_SIZE / 2;
-    d.width = RPM_ARC_WIDTH;
-    d.rounded = 1;
-
-    d.color = rpmRed ? lv_color_hex(0x3A1414) : lv_color_hex(0x20242B);
-    d.start_angle = ARC_START;
-    d.end_angle = ARC_START + ARC_SWEEP;
-    lv_draw_arc(layer, &d);
-
-    if (rpmDeg > 0)
+    if (idx == rpmLitIdx && red == rpmRed)
+        return;
+    if (red != rpmRed)
     {
-        d.color = rpmRed ? COL_ERR : COL_OK;
-        d.end_angle = ARC_START + rpmDeg;
-        lv_draw_arc(layer, &d);
+        lv_color_t c = red ? COL_ERR : COL_OK;
+        lv_style_set_line_color(&stLitInd, c);
+        lv_style_set_line_color(&stLitItems, c);
+        lv_style_set_text_color(&stLitInd, red ? COL_ERR : COL_TEXT);
     }
+    rpmLitIdx = idx;
+    rpmRed = red;
+    lv_scale_section_set_range(rpmLitSec, 0, idx < 0 ? -1 : idx * RPM_TICK_STEP);
+    lv_obj_invalidate(dashRpmScale);
 }
 
-static void setRpmArc(int16_t deg, bool red)
+static void createRpmScale(lv_obj_t *parent)
 {
-    bool redChanged = (red != rpmRed);
-    if (deg == rpmDeg && !redChanged)
-        return;
+    static const char *labels[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", nullptr};
 
-    int16_t lo = redChanged ? 0 : min(deg, rpmDeg);
-    int16_t hi = redChanged ? (int16_t)ARC_SWEEP : max(deg, rpmDeg);
-    rpmDeg = deg;
-    rpmRed = red;
+    lv_style_init(&stBaseInd);
+    lv_style_set_line_color(&stBaseInd, lv_color_hex(0x4A4F58));
+    lv_style_set_text_color(&stBaseInd, COL_DIM);
+    lv_style_init(&stBaseItems);
+    lv_style_set_line_color(&stBaseItems, lv_color_hex(0x30343B));
 
-    lv_area_t o, inv;
-    lv_obj_get_coords(dashRpmArc, &o);
-    lv_draw_arc_get_area(o.x1 + RPM_ARC_SIZE / 2, o.y1 + RPM_ARC_SIZE / 2, RPM_ARC_SIZE / 2,
-                         (ARC_START + lo) % 360, (ARC_START + hi) % 360,
-                         RPM_ARC_WIDTH, true, &inv);
-    lv_obj_invalidate_area(dashRpmArc, &inv);
+    lv_style_init(&stLitInd);
+    lv_style_set_line_color(&stLitInd, COL_OK);
+    lv_style_set_text_color(&stLitInd, COL_TEXT);
+    lv_style_set_line_width(&stLitInd, 4);
+    lv_style_init(&stLitItems);
+    lv_style_set_line_color(&stLitItems, COL_OK);
+    lv_style_set_line_width(&stLitItems, 3);
+
+    lv_style_init(&stZoneInd);
+    lv_style_set_line_color(&stZoneInd, lv_color_hex(0x7A2A2A));
+    lv_style_set_text_color(&stZoneInd, lv_color_hex(0xB04A4A));
+    lv_style_set_line_width(&stZoneInd, 4);
+    lv_style_init(&stZoneItems);
+    lv_style_set_line_color(&stZoneItems, lv_color_hex(0x5A2020));
+    lv_style_set_line_width(&stZoneItems, 3);
+
+    dashRpmScale = lv_scale_create(parent);
+    lv_obj_remove_style_all(dashRpmScale);
+    lv_obj_set_size(dashRpmScale, RPM_SCALE_SIZE, RPM_SCALE_SIZE);
+    lv_obj_center(dashRpmScale);
+    lv_obj_remove_flag(dashRpmScale, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_scale_set_mode(dashRpmScale, LV_SCALE_MODE_ROUND_INNER);
+    lv_scale_set_range(dashRpmScale, 0, RPM_MAX);
+    lv_scale_set_total_tick_count(dashRpmScale, RPM_MAX / RPM_TICK_STEP + 1);
+    lv_scale_set_major_tick_every(dashRpmScale, RPM_MAJOR_EVERY);
+    lv_scale_set_angle_range(dashRpmScale, SCALE_SWEEP);
+    lv_scale_set_rotation(dashRpmScale, SCALE_ROTATION);
+    lv_scale_set_label_show(dashRpmScale, true);
+    lv_scale_set_text_src(dashRpmScale, labels);
+
+    // базовые (негорящие) засечки и подписи
+    lv_obj_set_style_arc_opa(dashRpmScale, LV_OPA_TRANSP, LV_PART_MAIN);  // без линии-дуги
+    lv_obj_set_style_length(dashRpmScale, RPM_MAJOR_LEN, LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(dashRpmScale, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_line_color(dashRpmScale, lv_color_hex(0x4A4F58), LV_PART_INDICATOR);
+    lv_obj_set_style_text_font(dashRpmScale, FONT_SMALL, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(dashRpmScale, COL_DIM, LV_PART_INDICATOR);
+    lv_obj_set_style_length(dashRpmScale, RPM_MINOR_LEN, LV_PART_ITEMS);
+    lv_obj_set_style_line_width(dashRpmScale, 3, LV_PART_ITEMS);
+    lv_obj_set_style_line_color(dashRpmScale, lv_color_hex(0x30343B), LV_PART_ITEMS);
+
+    // первая добавленная секция имеет приоритет: подсветка важнее красной зоны
+    rpmLitSec = lv_scale_add_section(dashRpmScale);
+    lv_scale_section_set_style(rpmLitSec, LV_PART_INDICATOR, &stLitInd);
+    lv_scale_section_set_style(rpmLitSec, LV_PART_ITEMS, &stLitItems);
+    lv_scale_section_set_range(rpmLitSec, 0, -1);
+
+    rpmZoneSec = lv_scale_add_section(dashRpmScale);
+    lv_scale_section_set_style(rpmZoneSec, LV_PART_INDICATOR, &stZoneInd);
+    lv_scale_section_set_style(rpmZoneSec, LV_PART_ITEMS, &stZoneItems);
+    lv_scale_section_set_range(rpmZoneSec, RPM_RED, RPM_MAX);
 }
 
 static lv_obj_t *makeFlexRow(lv_obj_t *parent)
@@ -243,12 +329,7 @@ static lv_obj_t *makeFlexRow(lv_obj_t *parent)
 
 static void createDash(lv_obj_t *parent)
 {
-    dashRpmArc = lv_obj_create(parent);
-    lv_obj_remove_style_all(dashRpmArc);
-    lv_obj_set_size(dashRpmArc, RPM_ARC_SIZE, RPM_ARC_SIZE);
-    lv_obj_center(dashRpmArc);
-    lv_obj_remove_flag(dashRpmArc, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-    lv_obj_add_event_cb(dashRpmArc, rpmArcDraw, LV_EVENT_DRAW_MAIN, nullptr);
+    createRpmScale(parent);
 
     dashRpmVal = makeLabel(parent, FONT_HUGE, COL_TEXT);
     dashSpeedVal = makeLabel(parent, FONT_LARGE, COL_TEXT);
@@ -265,7 +346,7 @@ static void createDash(lv_obj_t *parent)
 
 static void setDashHidden(bool hidden)
 {
-    lv_obj_t *all[] = {dashRpmArc, dashRpmVal, dashSpeedVal, dashSpeedUnit, dashTemp[0].cont, dashTemp[1].cont};
+    lv_obj_t *all[] = {dashRpmScale, dashRpmVal, dashSpeedVal, dashSpeedUnit, dashTemp[0].cont, dashTemp[1].cont};
     for (lv_obj_t *o : all)
         setHidden(o, hidden);
 }
@@ -297,7 +378,7 @@ static void layoutDash(const DisplayPage &page)
             continue;
         temps++;
         IconType ic = iconForPid(pid);
-        iconSet(dashTemp[k].icon, ic, 18, COL_ACCENT);
+        iconSet(dashTemp[k].icon, ic, 16, COL_ACCENT);
         setHidden(dashTemp[k].icon, ic == ICON_NONE);
         unitText(u, sizeof(u), findParamByPid(pid));
         setText(dashTemp[k].unit, u);
@@ -305,8 +386,8 @@ static void layoutDash(const DisplayPage &page)
     // две температуры — друг под другом, одна — чуть ниже середины
     if (temps == 2)
     {
-        lv_obj_align(dashTemp[0].cont, LV_ALIGN_CENTER, 0, TEMP_ROW1_Y);
-        lv_obj_align(dashTemp[1].cont, LV_ALIGN_CENTER, 0, TEMP_ROW2_Y);
+        lv_obj_align(dashTemp[0].cont, LV_ALIGN_CENTER, -20, TEMP_ROW1_Y);
+        lv_obj_align(dashTemp[1].cont, LV_ALIGN_CENTER, -20, TEMP_ROW2_Y);
     }
     else
         lv_obj_align(dashTemp[0].cont, LV_ALIGN_CENTER, 0, (TEMP_ROW1_Y + TEMP_ROW2_Y) / 2);
@@ -325,8 +406,8 @@ static void updateDash(const DisplayPage &page)
         lv_obj_align(dashRpmVal, LV_ALIGN_CENTER, 0, RPM_VAL_Y);
         float v = paramHasValue(*rpm) ? paramDisplayValue(*rpm) : 0;
         v = constrain(v, 0.0f, (float)RPM_MAX);
-        // целые градусы: дуга перерисовывается ~раз в 37 об/мин, а не на каждое значение
-        setRpmArc((int16_t)(v * ARC_SWEEP / RPM_MAX), v >= RPM_RED);
+        // подсвечиваем засечки до текущих оборотов (на холостом ходу — ни одной)
+        setRpmLit(v > 0 ? (int16_t)((int)v / RPM_TICK_STEP) : (int16_t)-1, v >= RPM_RED);
     }
     if (spd)
     {
@@ -387,11 +468,8 @@ static void createGauge()
     overlay = lv_obj_create(scrGauge);
     lv_obj_remove_style_all(overlay);
     lv_obj_set_size(overlay, 190, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(overlay, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(overlay, LV_OPA_90, 0);
-    lv_obj_set_style_radius(overlay, 18, 0);
-    lv_obj_set_style_border_width(overlay, 1, 0);
-    lv_obj_set_style_border_color(overlay, COL_ACCENT, 0);
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_TRANSP, 0);   // без рамки и подложки
+    lv_obj_set_style_border_width(overlay, 0, 0);
     lv_obj_set_style_pad_all(overlay, 12, 0);
     lv_obj_set_style_pad_row(overlay, 10, 0);
     lv_obj_set_flex_flow(overlay, LV_FLEX_FLOW_COLUMN);
@@ -538,9 +616,7 @@ static void applyLayout(const DisplayPage &page, uint8_t n)
         setHidden(slots[i].icon, ic == ICON_NONE);
         setHidden(slots[i].units, ic != ICON_NONE);
         setText(slots[i].units, (p && p->units) ? p->units : "");
-        lv_obj_align(slots[i].value, LV_ALIGN_CENTER, C.x - CX, C.y - CY);
-        lv_obj_align_to(slots[i].units, slots[i].value, LV_ALIGN_OUT_TOP_MID, 0, -2);
-        lv_obj_align_to(slots[i].icon, slots[i].value, LV_ALIGN_OUT_TOP_MID, 0, -2);
+        placeSlot(slots[i], C, ic != ICON_NONE);
     }
 }
 
@@ -573,11 +649,6 @@ static void updateGauge()
                 continue;
             formatValue(buf, sizeof(buf), p);
             setText(slots[i].value, buf);
-            // центр ячейки остаётся на месте при смене ширины текста
-            const Cell &C = LAYOUTS[n][i];
-            lv_obj_align(slots[i].value, LV_ALIGN_CENTER, C.x - CX, C.y - CY);
-            lv_obj_align_to(slots[i].units, slots[i].value, LV_ALIGN_OUT_TOP_MID, 0, -2);
-            lv_obj_align_to(slots[i].icon, slots[i].value, LV_ALIGN_OUT_TOP_MID, 0, -2);
         }
     }
 
