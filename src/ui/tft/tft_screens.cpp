@@ -26,6 +26,9 @@
 #define FONT_SMALL    (&lv_font_montserrat_14)
 #define FONT_MEDIUM   (&lv_font_montserrat_20)
 #define FONT_LARGE    (&lv_font_montserrat_28)
+#define FONT_UNITS    (&lv_font_montserrat_12)   // единицы справа от значений под шкалой
+#define FONT_SIDE_S   (&lv_font_montserrat_22)   // значения под шкалой (3–4 шт.)
+#define FONT_SIDE_L   (&lv_font_montserrat_30)   // значения под шкалой (1–2 шт.)
 #define FONT_HUGE     (&lv_font_montserrat_48)
 
 static constexpr int16_t CX = TFT_WIDTH / 2;
@@ -62,10 +65,12 @@ static void setHidden(lv_obj_t *o, bool hidden)
 }
 
 // не вызываем lv_label_set_text, если текст не изменился (меньше перерисовок)
-static void setText(lv_obj_t *label, const char *text)
+static bool setText(lv_obj_t *label, const char *text)
 {
-    if (strcmp(lv_label_get_text(label), text) != 0)
-        lv_label_set_text(label, text);
+    if (strcmp(lv_label_get_text(label), text) == 0)
+        return false;
+    lv_label_set_text(label, text);
+    return true;
 }
 
 // ============================================================
@@ -158,6 +163,8 @@ static const Line DIVS[MAX_SLOTS + 1][3] = {
 };
 
 static constexpr int16_t HEADER_GAP = 5;   // зазор между иконкой/единицами и цифрами
+static constexpr int16_t ROW_ICON_GAP = 5; // зазор между иконкой и значением в строке
+static constexpr int16_t ROW_UNITS_GAP = 4; // зазор между значением и единицами
 
 // Видимые границы цифр относительно верха строки шрифта
 static void digitBounds(const lv_font_t *f, int16_t &top, int16_t &bot)
@@ -184,13 +191,42 @@ static int16_t visualCenterShift(const lv_font_t *f)
     return (t + b) / 2 - lv_font_get_line_height(f) / 2;
 }
 
-// Раскладка одной ячейки: блок «шапка + значение» центрируется в (C.x, C.y)
-static void placeSlot(Slot &sl, const Cell &C, bool hasIcon)
+// Раскладка одной ячейки.
+//  row = false: блок «иконка/единицы над значением» центрируется в (C.x, C.y)
+//  row = true: «иконка слева, значение, единицы справа (мельче)» в одну строку, группа по центру C.x
+static void placeSlot(Slot &sl, const Cell &C, bool hasIcon, bool row = false)
 {
     int16_t vt, vb, st, sb;
     digitBounds(C.font, vt, vb);
     digitBounds(FONT_SMALL, st, sb);
     int16_t valueH = vb - vt;
+
+    if (row)
+    {
+        // строка «[иконка] значение единицы», группа центрируется по C.x при любой ширине текста
+        lv_obj_update_layout(sl.value);
+        int16_t vw = lv_obj_get_width(sl.value);
+        int16_t uw = lv_obj_get_width(sl.units);
+        bool hasUnits = !lv_obj_has_flag(sl.units, LV_OBJ_FLAG_HIDDEN);
+        int16_t iconW = hasIcon ? C.icon + ROW_ICON_GAP : 0;
+        int16_t unitsW = hasUnits ? ROW_UNITS_GAP + uw : 0;
+        int16_t left = C.x - (iconW + vw + unitsW) / 2;
+
+        lv_obj_align(sl.value, LV_ALIGN_CENTER, left + iconW + vw / 2 - CX, C.y - visualCenterShift(C.font) - CY);
+        if (hasIcon)
+            lv_obj_align(sl.icon, LV_ALIGN_CENTER, left + C.icon / 2 - CX, C.y - CY);
+        if (hasUnits)
+        {
+            // нижняя кромка цифр единиц — на одной линии с нижней кромкой значения
+            const lv_font_t *uf = lv_obj_get_style_text_font(sl.units, LV_PART_MAIN);
+            int16_t ut, ub;
+            digitBounds(uf, ut, ub);
+            int16_t unitsCy = C.y + valueH / 2 - ub + lv_font_get_line_height(uf) / 2;
+            lv_obj_align(sl.units, LV_ALIGN_CENTER, left + iconW + vw + ROW_UNITS_GAP + uw / 2 - CX, unitsCy - CY);
+        }
+        return;
+    }
+
     int16_t headH = hasIcon ? C.icon : (sb - st);
     int16_t blockTop = C.y - (headH + HEADER_GAP + valueH) / 2;
 
@@ -198,70 +234,158 @@ static void placeSlot(Slot &sl, const Cell &C, bool hasIcon)
     int16_t valueCy = blockTop + headH + HEADER_GAP + valueH / 2;   // видимый центр цифр
 
     lv_obj_align(sl.value, LV_ALIGN_CENTER, C.x - CX, valueCy - visualCenterShift(C.font) - CY);
+    if (hasIcon && !lv_obj_has_flag(sl.units, LV_OBJ_FLAG_HIDDEN))
+    {
+        // шапка: иконка и справа от неё мелкие единицы, группа по центру
+        lv_obj_update_layout(sl.units);
+        int16_t uw = lv_obj_get_width(sl.units);
+        int16_t left = C.x - (C.icon + ROW_ICON_GAP + uw) / 2;
+        lv_obj_align(sl.icon, LV_ALIGN_CENTER, left + C.icon / 2 - CX, headCy - CY);
+        lv_obj_align(sl.units, LV_ALIGN_CENTER, left + C.icon + ROW_ICON_GAP + uw / 2 - CX,
+                     headCy - visualCenterShift(lv_obj_get_style_text_font(sl.units, LV_PART_MAIN)) - CY);
+        return;
+    }
     lv_obj_align(sl.icon, LV_ALIGN_CENTER, C.x - CX, headCy - CY);
     lv_obj_align(sl.units, LV_ALIGN_CENTER, C.x - CX, headCy - visualCenterShift(FONT_SMALL) - CY);
 }
 
-// ---------- дашборд RPM / SPEED / (температуры) ----------
-static constexpr uint16_t PID_RPM = 0x4807, PID_SPEED = 0x4AB1;
-
-// Параметры дизайна — крутите здесь
-static constexpr int16_t  RPM_MAX        = 8000;
-static constexpr int16_t  RPM_RED        = 7000;   // с этого значения засечки красные
-static constexpr int16_t  RPM_SCALE_SIZE = 236;    // диаметр шкалы
-static constexpr int16_t  RPM_TICK_STEP  = 200;    // об/мин на одну засечку
-static constexpr uint8_t  RPM_MAJOR_EVERY = 5;     // подпись каждые 1000 об/мин
-static constexpr int16_t  RPM_MAJOR_LEN  = 14;     // длина длинной засечки
-static constexpr int16_t  RPM_MINOR_LEN  = 8;
-static constexpr uint16_t SCALE_SWEEP    = 216;    // 60% окружности
-static constexpr uint16_t SCALE_ROTATION = 90 + (360 - SCALE_SWEEP) / 2; // разрыв снизу (162°)
-static constexpr int16_t  RPM_VAL_Y      = -42;    // смещения от центра экрана
-static constexpr int16_t  SPEED_VAL_Y    = 0;
-static constexpr int16_t  TEMP_ROW1_Y    = 58;     // температуры — столбиком
-static constexpr int16_t  TEMP_ROW2_Y    = 82;     // температуры — столбиком
-
-struct TempItem { lv_obj_t *cont, *icon, *value, *unit; };
-static lv_obj_t *dashRpmScale, *dashRpmVal, *dashSpeedVal, *dashSpeedUnit;
-static TempItem dashTemp[2];
-static lv_scale_section_t *rpmLitSec, *rpmZoneSec;
-static lv_style_t stBaseInd, stBaseItems, stLitInd, stLitItems, stZoneInd, stZoneItems;
-static int16_t rpmLitIdx = -1;   // сколько засечек подсвечено
-static bool rpmRed = false;
-
-static bool isDashPage(const DisplayPage &p)
+static lv_obj_t *makeFlexRow(lv_obj_t *parent)
 {
-    return p.paramPids[0] == PID_RPM && p.paramPids[1] == PID_SPEED;
+    lv_obj_t *c = lv_obj_create(parent);
+    lv_obj_remove_style_all(c);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(c, 5, 0);
+    lv_obj_remove_flag(c, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    return c;
 }
 
-// Шкала оборотов на lv_scale: засечки до текущих оборотов подсвечиваются секцией,
-// перерисовка только когда значение переходит на новую засечку
-static void setRpmLit(int16_t idx, bool red)
+// ---------- шкала (lv_scale) для PID, помеченного ключом scalePid ----------
+// Описание шкал по PID. Значения шкалы целые: value * mult (напр. наддув в бар*10).
+struct ScaleDef
 {
-    if (idx == rpmLitIdx && red == rpmRed)
+    uint16_t pid;
+    float mult;         // значение шкалы = значение параметра * mult
+    int16_t min, max;   // границы шкалы (в единицах шкалы)
+    int16_t redFrom;    // красная зона с этого значения (>= max — зоны нет)
+    int16_t tickStep;   // шаг одной засечки
+    uint8_t majorEvery; // подпись каждые N засечек ((max-min)/tickStep должно делиться на N)
+    float labelDiv;     // подпись = значение шкалы / labelDiv
+    uint8_t labelDec;   // знаков после запятой в подписи
+};
+static const ScaleDef SCALES[] = {
+    {0x4807, 1,   0, 8000, 7000, 200, 5, 1000, 0},   // обороты, подписи в тысячах
+    {0x4AB1, 1,   0,  250,  251,  10, 5,    1, 0},   // скорость
+    {0x4205, 10, -10,  20,   17,   2, 5,   10, 0},   // наддув -1…2 бар (шаг 0.2, красная от 1.7)
+    {0x4AB0, 10, -10,  20,   17,   2, 5,   10, 0},   // наддув (заданный)
+};
+
+static const ScaleDef *findScale(uint16_t pid)
+{
+    for (const ScaleDef &d : SCALES)
+        if (d.pid == pid)
+            return &d;
+    return nullptr;
+}
+
+// Параметры дизайна — крутите здесь
+static constexpr int16_t  SCALE_SIZE     = 236;    // диаметр шкалы
+static constexpr int16_t  SCALE_MAJOR_LEN = 14;    // длина длинной засечки
+static constexpr int16_t  SCALE_MINOR_LEN = 8;
+static constexpr uint16_t SCALE_SWEEP    = 216;    // 60% окружности
+static constexpr uint16_t SCALE_ROTATION = 90 + (360 - SCALE_SWEEP) / 2; // разрыв снизу (162°)
+
+// Значение шкалы — по центру (без иконки)
+static const Cell SCALE_CELL = {CX, 90, FONT_HUGE, 0};   // без иконки: над значением только единицы
+
+// Остальные параметры страницы со шкалой — под центром: 1 → по центру внизу,
+// 2 → слева и справа, 3 → два слева и один справа, 4 → по два с каждой стороны
+// Строка: иконка слева, значение, единицы справа (мельче значения). Зазор между строками SIDE_ROW_GAP
+static constexpr int16_t SIDE_ROW_GAP = 10;
+static constexpr int16_t SIDE_ROW_H   = 16;                       // высота строки (иконка 16)
+static constexpr int16_t SIDE_Y       = 180;                      // центр нижней группы
+static constexpr int16_t SIDE_PITCH   = SIDE_ROW_H + SIDE_ROW_GAP;
+static constexpr int16_t SIDE_XL = 77, SIDE_XR = 163;             // центры левой и правой колонок
+static const Cell SIDE[5][4] = {
+    /* 0 */ {},
+    /* 1 */ {{CX, SIDE_Y, FONT_SIDE_L, 20}},
+    /* 2 */ {{SIDE_XL, SIDE_Y, FONT_SIDE_L, 20}, {SIDE_XR, SIDE_Y, FONT_SIDE_L, 20}},
+    /* 3 */ {{SIDE_XL, SIDE_Y - SIDE_PITCH / 2, FONT_SIDE_S, 16}, {SIDE_XL, SIDE_Y + SIDE_PITCH / 2, FONT_SIDE_S, 16},
+             {SIDE_XR, SIDE_Y, FONT_SIDE_S, 16}},
+    /* 4 */ {{SIDE_XL, SIDE_Y - SIDE_PITCH / 2, FONT_SIDE_S, 16}, {SIDE_XL, SIDE_Y + SIDE_PITCH / 2, FONT_SIDE_S, 16},
+             {SIDE_XR, SIDE_Y - SIDE_PITCH / 2, FONT_SIDE_S, 16}, {SIDE_XR, SIDE_Y + SIDE_PITCH / 2, FONT_SIDE_S, 16}},
+};
+static constexpr uint8_t MAX_SIDE = 4;
+
+static lv_obj_t *scaleObj;
+static Slot scaleSlot;
+static lv_scale_section_t *litSec, *zoneSec;
+static lv_style_t stLitInd, stLitItems, stZoneInd, stZoneItems;
+static const ScaleDef *activeScale = nullptr;
+static int16_t litIdx = -2;      // сколько засечек подсвечено (-1 — ни одной, -2 — не задано)
+static bool litRed = false;
+
+// Подсветка засечек до текущего значения секцией; перерисовка только при переходе на новую засечку
+static void setScaleLit(int16_t idx, bool red)
+{
+    if (!activeScale || (idx == litIdx && red == litRed))
         return;
-    if (red != rpmRed)
+    if (red != litRed)
     {
         lv_color_t c = red ? COL_ERR : COL_OK;
         lv_style_set_line_color(&stLitInd, c);
         lv_style_set_line_color(&stLitItems, c);
         lv_style_set_text_color(&stLitInd, red ? COL_ERR : COL_TEXT);
     }
-    rpmLitIdx = idx;
-    rpmRed = red;
-    lv_scale_section_set_range(rpmLitSec, 0, idx < 0 ? -1 : idx * RPM_TICK_STEP);
-    lv_obj_invalidate(dashRpmScale);
+    litIdx = idx;
+    litRed = red;
+    if (idx < 0)
+        lv_scale_section_set_range(litSec, 32767, -32768);   // ничего не горит
+    else
+        lv_scale_section_set_range(litSec, activeScale->min, activeScale->min + idx * activeScale->tickStep);
+    lv_obj_invalidate(scaleObj);
 }
 
-static void createRpmScale(lv_obj_t *parent)
+// Подстановка параметров шкалы при смене страницы
+static void configureScale(const ScaleDef *d)
 {
-    static const char *labels[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", nullptr};
+    static char labelBuf[12][8];
+    static const char *labelPtr[13];
 
-    lv_style_init(&stBaseInd);
-    lv_style_set_line_color(&stBaseInd, lv_color_hex(0x4A4F58));
-    lv_style_set_text_color(&stBaseInd, COL_DIM);
-    lv_style_init(&stBaseItems);
-    lv_style_set_line_color(&stBaseItems, lv_color_hex(0x30343B));
+    activeScale = d;
+    litIdx = -2;
+    litRed = false;
+    lv_style_set_line_color(&stLitInd, COL_OK);
+    lv_style_set_line_color(&stLitItems, COL_OK);
+    lv_style_set_text_color(&stLitInd, COL_TEXT);
 
+    uint16_t ticks = (d->max - d->min) / d->tickStep + 1;
+    uint8_t majors = (ticks - 1) / d->majorEvery + 1;
+    if (majors > 12)
+        majors = 12;
+    for (uint8_t i = 0; i < majors; i++)
+    {
+        float v = (float)(d->min + i * d->majorEvery * d->tickStep) / d->labelDiv;
+        snprintf(labelBuf[i], sizeof(labelBuf[i]), "%.*f", d->labelDec, v);
+        labelPtr[i] = labelBuf[i];
+    }
+    labelPtr[majors] = nullptr;
+
+    lv_scale_set_range(scaleObj, d->min, d->max);
+    lv_scale_set_total_tick_count(scaleObj, ticks);
+    lv_scale_set_major_tick_every(scaleObj, d->majorEvery);
+    lv_scale_set_text_src(scaleObj, labelPtr);
+
+    if (d->redFrom < d->max)
+        lv_scale_section_set_range(zoneSec, d->redFrom, d->max);
+    else
+        lv_scale_section_set_range(zoneSec, 32767, -32768);
+    setScaleLit(-1, false);
+}
+
+static void createScale(lv_obj_t *parent)
+{
     lv_style_init(&stLitInd);
     lv_style_set_line_color(&stLitInd, COL_OK);
     lv_style_set_text_color(&stLitInd, COL_TEXT);
@@ -278,75 +402,46 @@ static void createRpmScale(lv_obj_t *parent)
     lv_style_set_line_color(&stZoneItems, lv_color_hex(0x5A2020));
     lv_style_set_line_width(&stZoneItems, 3);
 
-    dashRpmScale = lv_scale_create(parent);
-    lv_obj_remove_style_all(dashRpmScale);
-    lv_obj_set_size(dashRpmScale, RPM_SCALE_SIZE, RPM_SCALE_SIZE);
-    lv_obj_center(dashRpmScale);
-    lv_obj_remove_flag(dashRpmScale, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-    lv_scale_set_mode(dashRpmScale, LV_SCALE_MODE_ROUND_INNER);
-    lv_scale_set_range(dashRpmScale, 0, RPM_MAX);
-    lv_scale_set_total_tick_count(dashRpmScale, RPM_MAX / RPM_TICK_STEP + 1);
-    lv_scale_set_major_tick_every(dashRpmScale, RPM_MAJOR_EVERY);
-    lv_scale_set_angle_range(dashRpmScale, SCALE_SWEEP);
-    lv_scale_set_rotation(dashRpmScale, SCALE_ROTATION);
-    lv_scale_set_label_show(dashRpmScale, true);
-    lv_scale_set_text_src(dashRpmScale, labels);
+    scaleObj = lv_scale_create(parent);
+    lv_obj_remove_style_all(scaleObj);
+    lv_obj_set_size(scaleObj, SCALE_SIZE, SCALE_SIZE);
+    lv_obj_center(scaleObj);
+    lv_obj_remove_flag(scaleObj, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_scale_set_mode(scaleObj, LV_SCALE_MODE_ROUND_INNER);
+    lv_scale_set_angle_range(scaleObj, SCALE_SWEEP);
+    lv_scale_set_rotation(scaleObj, SCALE_ROTATION);
+    lv_scale_set_label_show(scaleObj, true);
 
     // базовые (негорящие) засечки и подписи
-    lv_obj_set_style_arc_opa(dashRpmScale, LV_OPA_TRANSP, LV_PART_MAIN);  // без линии-дуги
-    lv_obj_set_style_length(dashRpmScale, RPM_MAJOR_LEN, LV_PART_INDICATOR);
-    lv_obj_set_style_line_width(dashRpmScale, 4, LV_PART_INDICATOR);
-    lv_obj_set_style_line_color(dashRpmScale, lv_color_hex(0x4A4F58), LV_PART_INDICATOR);
-    lv_obj_set_style_text_font(dashRpmScale, FONT_SMALL, LV_PART_INDICATOR);
-    lv_obj_set_style_text_color(dashRpmScale, COL_DIM, LV_PART_INDICATOR);
-    lv_obj_set_style_length(dashRpmScale, RPM_MINOR_LEN, LV_PART_ITEMS);
-    lv_obj_set_style_line_width(dashRpmScale, 3, LV_PART_ITEMS);
-    lv_obj_set_style_line_color(dashRpmScale, lv_color_hex(0x30343B), LV_PART_ITEMS);
+    lv_obj_set_style_arc_opa(scaleObj, LV_OPA_TRANSP, LV_PART_MAIN);  // без линии-дуги
+    lv_obj_set_style_length(scaleObj, SCALE_MAJOR_LEN, LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(scaleObj, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_line_color(scaleObj, lv_color_hex(0x4A4F58), LV_PART_INDICATOR);
+    lv_obj_set_style_text_font(scaleObj, FONT_SMALL, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(scaleObj, COL_DIM, LV_PART_INDICATOR);
+    lv_obj_set_style_length(scaleObj, SCALE_MINOR_LEN, LV_PART_ITEMS);
+    lv_obj_set_style_line_width(scaleObj, 3, LV_PART_ITEMS);
+    lv_obj_set_style_line_color(scaleObj, lv_color_hex(0x30343B), LV_PART_ITEMS);
 
     // первая добавленная секция имеет приоритет: подсветка важнее красной зоны
-    rpmLitSec = lv_scale_add_section(dashRpmScale);
-    lv_scale_section_set_style(rpmLitSec, LV_PART_INDICATOR, &stLitInd);
-    lv_scale_section_set_style(rpmLitSec, LV_PART_ITEMS, &stLitItems);
-    lv_scale_section_set_range(rpmLitSec, 0, -1);
+    litSec = lv_scale_add_section(scaleObj);
+    lv_scale_section_set_style(litSec, LV_PART_INDICATOR, &stLitInd);
+    lv_scale_section_set_style(litSec, LV_PART_ITEMS, &stLitItems);
+    lv_scale_section_set_range(litSec, 32767, -32768);
 
-    rpmZoneSec = lv_scale_add_section(dashRpmScale);
-    lv_scale_section_set_style(rpmZoneSec, LV_PART_INDICATOR, &stZoneInd);
-    lv_scale_section_set_style(rpmZoneSec, LV_PART_ITEMS, &stZoneItems);
-    lv_scale_section_set_range(rpmZoneSec, RPM_RED, RPM_MAX);
+    zoneSec = lv_scale_add_section(scaleObj);
+    lv_scale_section_set_style(zoneSec, LV_PART_INDICATOR, &stZoneInd);
+    lv_scale_section_set_style(zoneSec, LV_PART_ITEMS, &stZoneItems);
+    lv_scale_section_set_range(zoneSec, 32767, -32768);
+
+    scaleSlot.icon = iconCreate(parent);
+    scaleSlot.units = makeLabel(parent, FONT_SMALL, COL_ACCENT);
+    scaleSlot.value = makeLabel(parent, FONT_HUGE, COL_TEXT);
 }
 
-static lv_obj_t *makeFlexRow(lv_obj_t *parent)
+static void setScaleHidden(bool hidden)
 {
-    lv_obj_t *c = lv_obj_create(parent);
-    lv_obj_remove_style_all(c);
-    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(c, 5, 0);
-    lv_obj_remove_flag(c, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-    return c;
-}
-
-static void createDash(lv_obj_t *parent)
-{
-    createRpmScale(parent);
-
-    dashRpmVal = makeLabel(parent, FONT_HUGE, COL_TEXT);
-    dashSpeedVal = makeLabel(parent, FONT_LARGE, COL_TEXT);
-    dashSpeedUnit = makeLabel(parent, FONT_SMALL, COL_DIM);
-
-    for (TempItem &t : dashTemp)
-    {
-        t.cont = makeFlexRow(parent);
-        t.icon = iconCreate(t.cont);
-        t.value = makeLabel(t.cont, FONT_MEDIUM, COL_TEXT);
-        t.unit = makeLabel(t.cont, FONT_SMALL, COL_DIM);
-    }
-}
-
-static void setDashHidden(bool hidden)
-{
-    lv_obj_t *all[] = {dashRpmScale, dashRpmVal, dashSpeedVal, dashSpeedUnit, dashTemp[0].cont, dashTemp[1].cont};
+    lv_obj_t *all[] = {scaleObj, scaleSlot.icon, scaleSlot.units, scaleSlot.value};
     for (lv_obj_t *o : all)
         setHidden(o, hidden);
 }
@@ -359,71 +454,68 @@ static void unitText(char *buf, size_t sz, const OBDParameter *p)
     else                     snprintf(buf, sz, "%s", u);
 }
 
-static void layoutDash(const DisplayPage &page)
+// Настройка одного значения: иконка (или единицы, если иконки нет) над значением
+static void setupSlot(Slot &sl, uint16_t pid, const Cell &C, bool row = false, bool useIcon = true,
+                      bool useUnits = true)
 {
-    lv_obj_align(dashRpmVal, LV_ALIGN_CENTER, 0, RPM_VAL_Y);
-
-    const OBDParameter *spd = findParamByPid(PID_SPEED);
+    lv_obj_set_style_text_font(sl.value, C.font, 0);
+    setHidden(sl.value, false);
+    IconType ic = useIcon ? iconForPid(pid) : ICON_NONE;
+    if (ic != ICON_NONE)
+        iconSet(sl.icon, ic, C.icon, COL_ACCENT);
+    setHidden(sl.icon, ic == ICON_NONE);
     char u[8];
-    unitText(u, sizeof(u), spd);
-    setText(dashSpeedUnit, u);
-
-    uint8_t temps = 0;
-    for (uint8_t k = 0; k < 2; k++)
-    {
-        uint16_t pid = page.paramPids[2 + k];
-        bool used = pid != 0;
-        setHidden(dashTemp[k].cont, !used);
-        if (!used)
-            continue;
-        temps++;
-        IconType ic = iconForPid(pid);
-        iconSet(dashTemp[k].icon, ic, 16, COL_ACCENT);
-        setHidden(dashTemp[k].icon, ic == ICON_NONE);
-        unitText(u, sizeof(u), findParamByPid(pid));
-        setText(dashTemp[k].unit, u);
-    }
-    // две температуры — друг под другом, одна — чуть ниже середины
-    if (temps == 2)
-    {
-        lv_obj_align(dashTemp[0].cont, LV_ALIGN_CENTER, -20, TEMP_ROW1_Y);
-        lv_obj_align(dashTemp[1].cont, LV_ALIGN_CENTER, -20, TEMP_ROW2_Y);
-    }
-    else
-        lv_obj_align(dashTemp[0].cont, LV_ALIGN_CENTER, 0, (TEMP_ROW1_Y + TEMP_ROW2_Y) / 2);
+    unitText(u, sizeof(u), findParamByPid(pid));
+    setText(sl.units, u);
+    // в строке единицы всегда справа от значения, в блоке — над значением вместо иконки
+    // строка: единицы справа от значения; блок с иконкой: единицы справа от иконки (мелко);
+    // блок без иконки: единицы над значением
+    bool smallUnits = row || ic != ICON_NONE;
+    setHidden(sl.units, !useUnits || u[0] == '\0');
+    lv_obj_set_style_text_font(sl.units, smallUnits ? FONT_UNITS : FONT_SMALL, 0);
+    lv_obj_set_style_text_color(sl.units, smallUnits ? COL_DIM : COL_ACCENT, 0);
+    placeSlot(sl, C, ic != ICON_NONE, row);
 }
 
-static void updateDash(const DisplayPage &page)
+static void hideSlot(Slot &sl)
 {
-    char buf[24];
-    const OBDParameter *rpm = findParamByPid(PID_RPM);
-    const OBDParameter *spd = findParamByPid(PID_SPEED);
+    setHidden(sl.value, true);
+    setHidden(sl.units, true);
+    setHidden(sl.icon, true);
+}
 
-    if (rpm)
+// Что показывает текущая страница (заполняется в applyLayout)
+static uint16_t viewPids[MAX_SLOTS];
+static uint8_t viewCount = 0;
+static Cell viewCell[MAX_SLOTS];      // ячейка слота
+static bool viewRow[MAX_SLOTS];       // иконка слева от значения
+static bool viewHasIcon[MAX_SLOTS];
+static uint16_t viewScalePid = 0;
+
+static void buildView(const DisplayPage &page)
+{
+    activeScale = nullptr;
+    viewScalePid = 0;
+    if (page.scalePid)
     {
-        formatValue(buf, sizeof(buf), rpm);
-        setText(dashRpmVal, buf);
-        lv_obj_align(dashRpmVal, LV_ALIGN_CENTER, 0, RPM_VAL_Y);
-        float v = paramHasValue(*rpm) ? paramDisplayValue(*rpm) : 0;
-        v = constrain(v, 0.0f, (float)RPM_MAX);
-        // подсвечиваем засечки до текущих оборотов (на холостом ходу — ни одной)
-        setRpmLit(v > 0 ? (int16_t)((int)v / RPM_TICK_STEP) : (int16_t)-1, v >= RPM_RED);
+        const ScaleDef *d = findScale(page.scalePid);
+        if (d)
+        {
+            activeScale = d;
+            viewScalePid = page.scalePid;
+        }
     }
-    if (spd)
+    uint8_t cap = activeScale ? MAX_SIDE : MAX_SLOTS;
+    viewCount = 0;
+    for (uint8_t i = 0; i < MAX_PIDS_PER_PAGE; i++)
     {
-        formatValue(buf, sizeof(buf), spd);
-        setText(dashSpeedVal, buf);
-        lv_obj_align(dashSpeedVal, LV_ALIGN_CENTER, -12, SPEED_VAL_Y);
-        lv_obj_align_to(dashSpeedUnit, dashSpeedVal, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -3);
-    }
-    for (uint8_t k = 0; k < 2; k++)
-    {
-        uint16_t pid = page.paramPids[2 + k];
-        const OBDParameter *p = pid ? findParamByPid(pid) : nullptr;
-        if (!p)
+        uint16_t pid = page.paramPids[i];
+        if (pid == 0)
+            break;
+        if (activeScale && pid == viewScalePid)
             continue;
-        formatValue(buf, sizeof(buf), p);
-        setText(dashTemp[k].value, buf);
+        if (viewCount < cap)
+            viewPids[viewCount++] = pid;
     }
 }
 
@@ -452,8 +544,8 @@ static void createGauge()
         slots[i].units = makeLabel(gaugeRoot, FONT_SMALL, COL_ACCENT);
         slots[i].value = makeLabel(gaugeRoot, FONT_LARGE, COL_TEXT);
     }
-    createDash(gaugeRoot);
-    setDashHidden(true);
+    createScale(gaugeRoot);
+    setScaleHidden(true);
 
     // индикатор связи (виден только пока адаптер не подключён)
     linkDot = lv_obj_create(scrGauge);
@@ -575,17 +667,20 @@ static void tickLinkDot()
 // ---------- раскладка и обновление ----------
 static uint8_t layoutProfile = 0xFF, layoutPage = 0xFF;
 
-static void applyLayout(const DisplayPage &page, uint8_t n)
+static void applyLayout(const DisplayPage &page)
 {
-    bool dash = isDashPage(page);
-    setDashHidden(!dash);
-    if (dash)
+    buildView(page);
+    uint8_t n = viewCount;
+
+    setScaleHidden(activeScale == nullptr);
+    if (activeScale)
     {
-        layoutDash(page);
-        n = 0;
+        configureScale(activeScale);
+        setupSlot(scaleSlot, viewScalePid, SCALE_CELL, false, false, false);
     }
 
-    const Line *L = DIVS[n];
+    // разделители только на страницах без шкалы
+    const Line *L = DIVS[activeScale ? 0 : n];
     for (uint8_t k = 0; k < 3; k++)
     {
         setHidden(dividers[k], L[k].w == 0);
@@ -598,58 +693,55 @@ static void applyLayout(const DisplayPage &page, uint8_t n)
 
     for (uint8_t i = 0; i < MAX_SLOTS; i++)
     {
-        bool used = i < n;
-        setHidden(slots[i].value, !used);
-        if (!used)
+        if (i >= n)
         {
-            setHidden(slots[i].units, true);
-            setHidden(slots[i].icon, true);
+            hideSlot(slots[i]);
             continue;
         }
-
-        const Cell &C = LAYOUTS[n][i];
-        lv_obj_set_style_text_font(slots[i].value, C.font, 0);
-        const OBDParameter *p = findParamByPid(page.paramPids[i]);
-        IconType ic = iconForPid(page.paramPids[i]);
-        if (ic != ICON_NONE)
-            iconSet(slots[i].icon, ic, C.icon, COL_ACCENT);
-        setHidden(slots[i].icon, ic == ICON_NONE);
-        setHidden(slots[i].units, ic != ICON_NONE);
-        setText(slots[i].units, (p && p->units) ? p->units : "");
-        placeSlot(slots[i], C, ic != ICON_NONE);
+        const Cell &C = activeScale ? SIDE[n][i] : LAYOUTS[n][i];
+        viewCell[i] = C;
+        viewRow[i] = activeScale != nullptr;
+        viewHasIcon[i] = iconForPid(viewPids[i]) != ICON_NONE;
+        setupSlot(slots[i], viewPids[i], C, viewRow[i]);
     }
 }
 
 static void updateGauge()
 {
     const DisplayPage &page = getCurrentPage();
-    uint8_t n = pageParamCount(page);
-    if (n > MAX_SLOTS)
-        n = MAX_SLOTS;
 
     if (layoutProfile != currentProfile || layoutPage != currentPage)
     {
         bool first = (layoutProfile == 0xFF);
         layoutProfile = currentProfile;
         layoutPage = currentPage;
-        applyLayout(page, n);
+        applyLayout(page);
         if (!first)
             showOverlay(page);
     }
 
-    if (isDashPage(page))
-        updateDash(page);
-    else
+    char buf[16];
+    if (activeScale)
     {
-        char buf[16];
-        for (uint8_t i = 0; i < n; i++)
+        const OBDParameter *sp = findParamByPid(viewScalePid);
+        if (sp)
         {
-            const OBDParameter *p = findParamByPid(page.paramPids[i]);
-            if (!p)
-                continue;
-            formatValue(buf, sizeof(buf), p);
-            setText(slots[i].value, buf);
+            formatValue(buf, sizeof(buf), sp);
+            setText(scaleSlot.value, buf);
+            int sv = paramHasValue(*sp) ? (int)lroundf(paramDisplayValue(*sp) * activeScale->mult) : activeScale->min;
+            sv = constrain(sv, (int)activeScale->min, (int)activeScale->max);
+            setScaleLit(sv <= activeScale->min ? (int16_t)-1 : (int16_t)((sv - activeScale->min) / activeScale->tickStep),
+                        sv >= activeScale->redFrom);
         }
+    }
+    for (uint8_t i = 0; i < viewCount; i++)
+    {
+        const OBDParameter *p = findParamByPid(viewPids[i]);
+        if (!p)
+            continue;
+        formatValue(buf, sizeof(buf), p);
+        if (setText(slots[i].value, buf) && viewRow[i])
+            placeSlot(slots[i], viewCell[i], viewHasIcon[i], true);   // ширина текста изменилась — пересобрать строку
     }
 
     tickOverlay();

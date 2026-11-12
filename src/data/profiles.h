@@ -2,11 +2,14 @@
 #include <Arduino.h>
 #include "config/obd_config.h"
 
-// Страница = набор из до 4 PID, показываемых на одном экране
+// Страница = набор из нескольких PID (до MAX_PIDS_PER_PAGE), показываемых на одном экране
 struct DisplayPage
 {
     String label;
     uint16_t paramPids[MAX_PIDS_PER_PAGE]; // 0x0000 = пусто
+    // TFT: PID, который рисуется шкалой (lv_scale) с значением по центру; остальные PID — под ней.
+    // Этот PID обязан быть и в paramPids (для опроса). 0 = обычная сетка без шкалы.
+    uint16_t scalePid;
 };
 
 // Профиль (пресет) = именованный набор страниц

@@ -19,9 +19,12 @@
 #define LV_DEF_REFR_PERIOD 33
 
 // Шрифты (каждый добавляет размер прошивки — включайте только нужные)
+#define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_22 1
 #define LV_FONT_MONTSERRAT_28 1
+#define LV_FONT_MONTSERRAT_30 1
 #define LV_FONT_MONTSERRAT_48 1
 #define LV_FONT_DEFAULT       &lv_font_montserrat_14
 

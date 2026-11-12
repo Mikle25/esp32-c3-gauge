@@ -365,8 +365,7 @@ IconType iconForPid(uint16_t pid)
     case 0x583B:                                                       return ICON_FUEL;
     case 0x58EF: case 0x5837:                                          return ICON_RAIL;
     case 0x5853: case 0x583C: case 0x5854: case 0x586A:                return ICON_BATTERY;
-    case 0x4AB1:                                                       return ICON_SPEED;
-    case 0x4807:                                                       return ICON_RPM;
+    // 0x4AB1 (скорость) и 0x4807 (обороты) — без иконки намеренно
     case 0x480B:                                                       return ICON_THROTTLE;
     case 0x4702: case 0x5849:                                          return ICON_LAMBDA;
     case 0x5807: case 0x4A9D:                                          return ICON_TRIM;
