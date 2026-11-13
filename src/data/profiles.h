@@ -10,6 +10,9 @@ struct DisplayPage
     // TFT: PID, который рисуется шкалой (lv_scale) с значением по центру; остальные PID — под ней.
     // Этот PID обязан быть и в paramPids (для опроса). 0 = обычная сетка без шкалы.
     uint16_t scalePid;
+    // Необязательный порядок показа для OLED (опрос и TFT его не используют).
+    // oledPids[0] == 0 — брать paramPids. Набор PID должен совпадать с paramPids.
+    uint16_t oledPids[MAX_PIDS_PER_PAGE];
 };
 
 // Профиль (пресет) = именованный набор страниц
@@ -36,4 +39,10 @@ static inline uint8_t pageParamCount(const DisplayPage &p)
     while (n < MAX_PIDS_PER_PAGE && p.paramPids[n] != 0x0000)
         n++;
     return n;
+}
+
+// PID i-го значения для OLED: oledPids, если задан, иначе paramPids
+static inline uint16_t pageOledPid(const DisplayPage &p, uint8_t i)
+{
+    return p.oledPids[0] != 0x0000 ? p.oledPids[i] : p.paramPids[i];
 }

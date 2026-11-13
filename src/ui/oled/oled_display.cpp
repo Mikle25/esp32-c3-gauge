@@ -19,9 +19,6 @@
 
 static Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
-static uint32_t scrollLastMs = 0;
-static uint16_t scrollOffset = 0;
-static uint8_t scrollPage = 0xFF;
 static uint8_t textWidth(const char *str, uint8_t size)
 {
     uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12
@@ -62,99 +59,95 @@ static const unsigned char *getStatusIcon()
     }
 }
 
-static void drawStatusBar()
+// Индикатор связи — правый верхний угол (8x8)
+static void drawLinkIcon()
 {
-    display.setTextSize(1);
+    display.drawBitmap(SCREEN_WIDTH - 8, 0, getStatusIcon(), 8, 8, SSD1306_WHITE);
+}
 
-    const unsigned char *icon = getStatusIcon();
-    display.drawBitmap(0, 0, icon, 8, 8, SSD1306_WHITE);
+// ---------- переход между страницами ----------
+// При смене страницы на OVERLAY_MS показываются название и точки-индикатор,
+// затем страница «въезжает» справа за SLIDE_MS.
+static constexpr uint32_t OVERLAY_MS = 1200;
+static constexpr uint32_t SLIDE_MS   = 200;
+static constexpr uint8_t  SLIDE_PX   = 48;
+static constexpr uint8_t  MAX_DOTS   = 14;
 
-    char pageBuf[8];
-    snprintf(pageBuf, sizeof(pageBuf), "%d/%d",
-             currentPage + 1,
-             profiles[currentProfile].pageCount);
-    uint8_t pw = textWidth(pageBuf, 1);
+static uint8_t shownProfile = 0xFF, shownPage = 0xFF;
+static uint32_t overlayUntil = 0;   // millis(), до которого виден оверлей
+static uint32_t slideUntil = 0;     // millis(), до которого идёт въезд страницы
 
-    const uint8_t titleX = 12;
-    const uint8_t titleRight = 128 - pw - 4;
-    const uint8_t titleW = (titleRight > titleX) ? (titleRight - titleX) : 0;
-
+// Название: крупно (size 2) если помещается, иначе size 1 с переносом по словам на 2 строки
+static void drawOverlay()
+{
     const String &label = getCurrentPage().label;
-    const uint8_t charW = 6;
-    const uint8_t labelW = label.length() * charW;
+    String text = label;
+    text.trim();
 
-    if (titleW == 0 || labelW <= titleW)
+    const uint8_t cols1 = SCREEN_WIDTH / 6;   // символов в строке size 1
+    String lines[2];
+    uint8_t nLines = 1;
+    uint8_t size = 1;
+
+    if (text.length() * 12 <= SCREEN_WIDTH)
     {
-        display.setCursor(titleX, 0);
-        display.print(label);
-        scrollPage = 0xFF;
-        scrollOffset = 0;
+        size = 2;
+        lines[0] = text;
+    }
+    else if (text.length() <= cols1)
+    {
+        lines[0] = text;
     }
     else
     {
-        const char *sep = "    ";
-        const uint8_t sepLen = 5;
-        const uint8_t sepW = sepLen * charW;
-        const uint16_t fullW = (uint16_t)labelW + sepW;
-
-        const uint32_t now = millis();
-        if (scrollPage != currentPage)
-        {
-            scrollPage = currentPage;
-            scrollOffset = 0;
-            scrollLastMs = now;
-        }
-        if (now - scrollLastMs >= SCROLL_PERIOD_MS)
-        {
-            uint32_t steps = (now - scrollLastMs) / SCROLL_PERIOD_MS;
-            scrollLastMs += steps * SCROLL_PERIOD_MS;
-            scrollOffset = (uint16_t)((scrollOffset + steps) % fullW);
-        }
-
-        const int16_t x1 = (int16_t)titleX - (int16_t)scrollOffset;
-        const int16_t x2 = x1 + fullW;
-
-        auto drawClipped = [&](const char *s, uint8_t len, int16_t x)
-        {
-            for (uint8_t i = 0; i < len; i++)
-            {
-                int16_t cx = x + (int16_t)i * charW;
-                if (cx + charW <= titleX)
-                    continue;
-                if (cx >= titleRight)
-                    break;
-                if (cx < 0 || cx > 127)
-                    continue;
-                display.setCursor(cx, 0);
-                display.write(s[i]);
-            }
-        };
-        auto drawClippedStr = [&](const String &s, int16_t x)
-        {
-            const uint8_t n = s.length();
-            for (uint8_t i = 0; i < n; i++)
-            {
-                int16_t cx = x + (int16_t)i * charW;
-                if (cx + charW <= titleX)
-                    continue;
-                if (cx >= titleRight)
-                    break;
-                if (cx < 0 || cx > 127)
-                    continue;
-                display.setCursor(cx, 0);
-                display.write(s.charAt(i));
-            }
-        };
-
-        drawClippedStr(label, x1);
-        drawClipped(sep, sepLen, x1 + labelW);
-        drawClippedStr(label, x2);
-        drawClipped(sep, sepLen, x2 + labelW);
+        // перенос по последнему пробелу, влезающему в строку
+        int cut = text.lastIndexOf(' ', cols1);
+        if (cut <= 0)
+            cut = cols1;
+        lines[0] = text.substring(0, cut);
+        lines[1] = text.substring(cut);
+        lines[1].trim();
+        if (lines[1].length() > cols1)
+            lines[1] = lines[1].substring(0, cols1);
+        nLines = 2;
     }
 
-    display.setCursor(128 - pw - 2, 0);
-    display.print(pageBuf);
-    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+    const uint8_t lineH = 8 * size;
+    const uint8_t blockH = nLines * lineH + (nLines - 1) * 2;
+    uint8_t y = 22 - blockH / 2;
+    display.setTextSize(size);
+    for (uint8_t i = 0; i < nLines; i++)
+    {
+        display.setCursor((SCREEN_WIDTH - textWidth(lines[i].c_str(), size)) / 2, y);
+        display.print(lines[i]);
+        y += lineH + 2;
+    }
+
+    // точки: текущая — залитая, остальные — маленькие кольца
+    uint8_t total = min((uint8_t)MAX_DOTS, profiles[currentProfile].pageCount);
+    const uint8_t step = 10;
+    int16_t x = (SCREEN_WIDTH - (total - 1) * step) / 2;
+    for (uint8_t i = 0; i < total; i++, x += step)
+    {
+        if (i == currentPage)
+            display.fillCircle(x, 52, 3, SSD1306_WHITE);
+        else
+            display.drawCircle(x, 52, 2, SSD1306_WHITE);
+    }
+}
+
+// Сдвиг уже нарисованного кадра вправо на dx пикселей (буфер SSD1306 — по 128 байт на страницу из 8 строк)
+static void shiftFrameRight(uint8_t dx)
+{
+    if (dx == 0 || dx >= SCREEN_WIDTH)
+        return;
+    uint8_t *buf = display.getBuffer();
+    for (uint8_t pg = 0; pg < SCREEN_HEIGHT / 8; pg++)
+    {
+        uint8_t *row = buf + pg * SCREEN_WIDTH;
+        memmove(row + dx, row, SCREEN_WIDTH - dx);
+        memset(row, 0, dx);
+    }
 }
 
 static void drawRow(const OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
@@ -180,7 +173,7 @@ static void drawRow(const OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valu
         if (leftText && leftText[0] != '\0')
         {
             display.setTextSize(1);
-            display.setCursor(2, y + 9);
+            display.setCursor(2, valueY + valueH - 8);   // низ строки единиц — на уровне низа значения
             display.print(leftText);
         }
         display.setTextSize(valueSize);
@@ -189,137 +182,101 @@ static void drawRow(const OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valu
     }
 }
 
+// Область данных — весь экран (0..63): верхней панели нет
+
 static void drawLayout1(DisplayPage &page)
 {
-    display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
-    OBDParameter *p = findParamByPid(page.paramPids[0]);
+    OBDParameter *p = findParamByPid(pageOledPid(page, 0));
     if (!p)
         return;
 
     display.setTextSize(1);
-    display.setCursor(2, 15);
+    display.setCursor(2, 2);
     display.print(p->units);
 
     char buf[16];
     formatValue(buf, sizeof(buf), p);
     display.setTextSize(4);
     uint8_t vw = textWidth(buf, 4);
-    display.setCursor((128 - vw) / 2, 28);
+    display.setCursor((SCREEN_WIDTH - vw) / 2, 16);
     display.print(buf);
 }
 
 static void drawLayout2(DisplayPage &page)
 {
-    display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
-    const uint8_t rowH = 30;
+    const uint8_t rowH = 32;
+    display.drawLine(0, rowH, SCREEN_WIDTH, rowH, SSD1306_WHITE);
 
     for (uint8_t i = 0; i < 2; i++)
     {
-        uint8_t y = 10 + i * rowH;
-        OBDParameter *p = findParamByPid(page.paramPids[i]);
-        if (!p)
-            continue;
-
-        if (i > 0)
-        {
-            y -= 3;
-            display.drawLine(0, y, 128, y, SSD1306_WHITE);
-        }
-        drawRow(p, y, rowH, 2);
+        OBDParameter *p = findParamByPid(pageOledPid(page, i));
+        if (p)
+            drawRow(p, i * rowH, rowH, 2);
     }
+}
+
+// Ячейка: единицы мелко в левом верхнем углу, значение (size 2) по центру ячейки
+static void drawCell(const OBDParameter *p, int16_t x, int16_t y, int16_t w, int16_t h)
+{
+    char buf[16];
+    formatValue(buf, sizeof(buf), p);
+    if (p->units && p->units[0] != '\0')
+    {
+        display.setTextSize(1);
+        display.setCursor(x + 2, y + 2);
+        display.print(p->units);
+    }
+    display.setTextSize(2);
+    uint8_t vw = textWidth(buf, 2);
+    display.setCursor(x + (w - vw) / 2, y + 12 + (h - 32) / 2 + 2);
+    display.print(buf);
 }
 
 static void drawLayout3(DisplayPage &page)
 {
-    display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
-    char buf[16];
+    const uint8_t half = SCREEN_WIDTH / 2;
+    display.drawLine(0, 32, SCREEN_WIDTH, 32, SSD1306_WHITE);
+    display.drawLine(half, 32, half, SCREEN_HEIGHT - 1, SSD1306_WHITE);
 
-    OBDParameter *p1 = findParamByPid(page.paramPids[0]);
+    // верхний — на всю ширину; значение по центру
+    OBDParameter *p1 = findParamByPid(pageOledPid(page, 0));
     if (p1)
     {
+        char buf[16];
         formatValue(buf, sizeof(buf), p1);
-        display.setTextSize(1);
         if (p1->units && p1->units[0] != '\0')
         {
-            display.setCursor(2, 12);
+            display.setTextSize(1);
+            display.setCursor(2, 2);
             display.print(p1->units);
         }
         display.setTextSize(2);
-        uint8_t vw = textWidth(buf, 2);
-        display.setCursor((128 - vw) / 2, 20);
+        display.setCursor((SCREEN_WIDTH - textWidth(buf, 2)) / 2, 8);
         display.print(buf);
     }
 
-    display.drawLine(0, 37, 128, 37, SSD1306_WHITE);
-    display.drawLine(64, 37, 64, 64, SSD1306_WHITE);
-
-    OBDParameter *p2 = findParamByPid(page.paramPids[1]);
+    OBDParameter *p2 = findParamByPid(pageOledPid(page, 1));
     if (p2)
-    {
-        formatValue(buf, sizeof(buf), p2);
-        display.setTextSize(1);
-        if (p2->units && p2->units[0] != '\0')
-        {
-            display.setCursor(2, 39);
-            display.print(p2->units);
-        }
-        display.setTextSize(2);
-        uint8_t vw = textWidth(buf, 2);
-        display.setCursor((66 - vw) / 2, 50);
-        display.print(buf);
-    }
-
-    OBDParameter *p3 = findParamByPid(page.paramPids[2]);
+        drawCell(p2, 0, 33, half, 31);
+    OBDParameter *p3 = findParamByPid(pageOledPid(page, 2));
     if (p3)
-    {
-        formatValue(buf, sizeof(buf), p3);
-        display.setTextSize(1);
-        if (p3->units && p3->units[0] != '\0')
-        {
-            display.setCursor(66, 39);
-            display.print(p3->units);
-        }
-        display.setTextSize(2);
-        uint8_t vw = textWidth(buf, 2);
-        display.setCursor(66 + (65 - vw) / 2, 50);
-        display.print(buf);
-    }
+        drawCell(p3, half + 1, 33, half - 1, 31);
 }
 
 static void drawLayout4(DisplayPage &page)
 {
-    display.fillRect(0, 12, 128, 52, SSD1306_BLACK);
-
-    display.drawLine(64, 12, 64, 64, SSD1306_WHITE);
-    display.drawLine(0, 38, 128, 38, SSD1306_WHITE);
-
-    char buf[16];
+    const uint8_t half = SCREEN_WIDTH / 2;
+    display.drawLine(half, 0, half, SCREEN_HEIGHT - 1, SSD1306_WHITE);
+    display.drawLine(0, 32, SCREEN_WIDTH, 32, SSD1306_WHITE);
 
     for (uint8_t i = 0; i < 4; i++)
     {
-        OBDParameter *p = findParamByPid(page.paramPids[i]);
+        OBDParameter *p = findParamByPid(pageOledPid(page, i));
         if (!p)
             continue;
-
-        formatValue(buf, sizeof(buf), p);
-
-        uint8_t col = i % 2;
-        uint8_t row = i / 2;
-        uint16_t xCell = col * 62;
-        uint16_t yCell = (row == 0) ? 10 : 38;
-
-        display.setTextSize(1);
-        if (p->units && p->units[0] != '\0')
-        {
-            uint8_t unitsY = (row == 0) ? (yCell + 2) : (yCell + 3);
-            display.setCursor(xCell == 0 ? 0 : xCell + 4, unitsY);
-            display.print(p->units);
-        }
-
-        display.setTextSize(2);
-        uint8_t vw = textWidth(buf, 2);
-        display.setCursor(xCell == 0 ? (66 - vw) / 2 : xCell + (72 - vw) / 2, yCell + 12);
-        display.print(buf);
+        int16_t x = (i % 2) ? half + 1 : 0;
+        int16_t y = (i / 2) ? 33 : 0;
+        drawCell(p, x, y, (i % 2) ? half - 1 : half, 31);
     }
 }
 
@@ -538,7 +495,26 @@ static void drawFrame()
         return;
     }
 
-    drawStatusBar();
+    uint32_t now = millis();
+    if (shownProfile != currentProfile || shownPage != currentPage)
+    {
+        bool first = (shownProfile == 0xFF);
+        shownProfile = currentProfile;
+        shownPage = currentPage;
+        if (!first)
+        {
+            overlayUntil = now + OVERLAY_MS;
+            slideUntil = overlayUntil + SLIDE_MS;
+        }
+    }
+
+    if ((int32_t)(overlayUntil - now) > 0)
+    {
+        drawOverlay();
+        drawLinkIcon();
+        display.display();
+        return;
+    }
 
     DisplayPage &activePage = getCurrentPage();
 
@@ -559,6 +535,18 @@ static void drawFrame()
     default:
         break;
     }
+
+    // въезд страницы справа (ease-out)
+    if ((int32_t)(slideUntil - now) > 0)
+    {
+        uint32_t left = slideUntil - now;                      // SLIDE_MS → 0
+        uint32_t t = SLIDE_MS - left;                          // 0 → SLIDE_MS
+        uint32_t inv = SLIDE_MS - t;
+        uint32_t dx = (uint32_t)SLIDE_PX * inv * inv / ((uint32_t)SLIDE_MS * SLIDE_MS);
+        shiftFrameRight((uint8_t)dx);
+    }
+
+    drawLinkIcon();
     display.display();
 }
 // ============================================================

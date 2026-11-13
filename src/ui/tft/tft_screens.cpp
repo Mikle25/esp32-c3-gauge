@@ -304,7 +304,7 @@ static const Cell SCALE_CELL = {CX, 90, FONT_HUGE, 0};   // без иконки:
 // Строка: иконка слева, значение, единицы справа (мельче значения). Зазор между строками SIDE_ROW_GAP
 static constexpr int16_t SIDE_ROW_GAP = 10;
 static constexpr int16_t SIDE_ROW_H   = 16;                       // высота строки (иконка 16)
-static constexpr int16_t SIDE_Y       = 180;                      // центр нижней группы
+static constexpr int16_t SIDE_Y       = 185;                      // центр нижней группы
 static constexpr int16_t SIDE_PITCH   = SIDE_ROW_H + SIDE_ROW_GAP;
 static constexpr int16_t SIDE_XL = 77, SIDE_XR = 163;             // центры левой и правой колонок
 static const Cell SIDE[5][4] = {
