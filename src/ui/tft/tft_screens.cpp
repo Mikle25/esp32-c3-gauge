@@ -27,8 +27,8 @@
 #define FONT_MEDIUM   (&lv_font_montserrat_20)
 #define FONT_LARGE    (&lv_font_montserrat_28)
 #define FONT_UNITS    (&lv_font_montserrat_12)   // единицы справа от значений под шкалой
-#define FONT_SIDE_S   (&lv_font_montserrat_22)   // значения под шкалой (3–4 шт.)
-#define FONT_SIDE_L   (&lv_font_montserrat_30)   // значения под шкалой (1–2 шт.)
+#define FONT_SIDE_S   (&lv_font_montserrat_20)   // значения под шкалой (3–4 шт.)
+#define FONT_SIDE_L   (&lv_font_montserrat_28)   // значения под шкалой (1–2 шт.)
 #define FONT_HUGE     (&lv_font_montserrat_48)
 
 static constexpr int16_t CX = TFT_WIDTH / 2;
@@ -275,10 +275,10 @@ struct ScaleDef
     uint8_t labelDec;   // знаков после запятой в подписи
 };
 static const ScaleDef SCALES[] = {
-    {0x4807, 1,   0, 8000, 7000, 200, 5, 1000, 0},   // обороты, подписи в тысячах
-    {0x4AB1, 1,   0,  250,  251,  10, 5,    1, 0},   // скорость
-    {0x4205, 10, -10,  20,   17,   2, 5,   10, 0},   // наддув -1…2 бар (шаг 0.2, красная от 1.7)
-    {0x4AB0, 10, -10,  20,   17,   2, 5,   10, 0},   // наддув (заданный)
+    {0x4807, 1,   0, 8000, 7000, 100, 10, 1000, 0},  // обороты, засечка 100 об/мин, подписи в тысячах
+    {0x4AB1, 1,   0,  250,  251,   5, 10,    1, 0},  // скорость, засечка 5 км/ч
+    {0x4205, 10, -10,  20,   17,   1, 10,   10, 0},  // наддув -1…2 бар (засечка 0.1, красная от 1.7)
+    {0x4AB0, 10, -10,  20,   17,   1, 10,   10, 0},  // наддув (заданный)
 };
 
 static const ScaleDef *findScale(uint16_t pid)
@@ -309,8 +309,8 @@ static constexpr int16_t SIDE_PITCH   = SIDE_ROW_H + SIDE_ROW_GAP;
 static constexpr int16_t SIDE_XL = 77, SIDE_XR = 163;             // центры левой и правой колонок
 static const Cell SIDE[5][4] = {
     /* 0 */ {},
-    /* 1 */ {{CX, SIDE_Y, FONT_SIDE_L, 20}},
-    /* 2 */ {{SIDE_XL, SIDE_Y, FONT_SIDE_L, 20}, {SIDE_XR, SIDE_Y, FONT_SIDE_L, 20}},
+    /* 1 */ {{CX, SIDE_Y, FONT_SIDE_L, 18}},
+    /* 2 */ {{SIDE_XL, SIDE_Y, FONT_SIDE_L, 18}, {SIDE_XR, SIDE_Y, FONT_SIDE_L, 18}},
     /* 3 */ {{SIDE_XL, SIDE_Y - SIDE_PITCH / 2, FONT_SIDE_S, 16}, {SIDE_XL, SIDE_Y + SIDE_PITCH / 2, FONT_SIDE_S, 16},
              {SIDE_XR, SIDE_Y, FONT_SIDE_S, 16}},
     /* 4 */ {{SIDE_XL, SIDE_Y - SIDE_PITCH / 2, FONT_SIDE_S, 16}, {SIDE_XL, SIDE_Y + SIDE_PITCH / 2, FONT_SIDE_S, 16},
@@ -320,31 +320,136 @@ static constexpr uint8_t MAX_SIDE = 4;
 
 static lv_obj_t *scaleObj;
 static Slot scaleSlot;
-static lv_scale_section_t *litSec, *zoneSec;
-static lv_style_t stLitInd, stLitItems, stZoneInd, stZoneItems;
+static lv_scale_section_t *litSec, *partSec, *zoneSec;
+static lv_style_t stLitInd, stLitItems, stPartInd, stPartItems, stZoneInd, stZoneItems;
 static const ScaleDef *activeScale = nullptr;
-static int16_t litIdx = -2;      // сколько засечек подсвечено (-1 — ни одной, -2 — не задано)
-static bool litRed = false;
 
-// Подсветка засечек до текущего значения секцией; перерисовка только при переходе на новую засечку
-static void setScaleLit(int16_t idx, bool red)
+// Цвета засечек
+#define COL_TICK        lv_color_hex(0x4A4F58)   // основная засечка (не горит)
+#define COL_TICK_MINOR  lv_color_hex(0x30343B)   // обычная засечка (не горит)
+#define COL_ZONE_IND    lv_color_hex(0x7A2A2A)   // красная зона: основная
+#define COL_ZONE_ITEM   lv_color_hex(0x5A2020)   // красная зона: обычная
+#define COL_ZONE_TEXT   lv_color_hex(0xB04A4A)   // красная зона: подпись
+
+// Плавность: значение на шкале догоняет реальное (экспоненциальное сглаживание, постоянная времени)
+static constexpr uint32_t SCALE_TAU_UP_MS   = 60;    // рост — быстро
+static constexpr uint32_t SCALE_TAU_DOWN_MS = 110;   // спад — чуть плавнее
+static constexpr uint8_t  SCALE_LEVELS      = 4;     // градаций яркости у «растущей» засечки
+static constexpr int16_t  SCALE_RING_W      = 46;    // ширина перерисовываемого кольца (засечки + подписи)
+
+static int16_t litIdx = -2;     // по какую засечку включительно горит (-1 — ни одной, -2 — не задано)
+static uint8_t litLevel = 0;    // яркость следующей засечки, 0..SCALE_LEVELS-1
+static bool litRed = false;
+static float dispPos = 0;       // сглаженное значение (в единицах шкалы)
+static uint32_t scaleLastMs = 0;
+static bool scaleInited = false;
+
+static inline int16_t scaleTicks() { return (activeScale->max - activeScale->min) / activeScale->tickStep + 1; }
+
+// Перерисовать только кольцо между засечками lo..hi (а не всю шкалу 236x236)
+static void invalidateTicks(int16_t lo, int16_t hi)
 {
-    if (!activeScale || (idx == litIdx && red == litRed))
+    int16_t ticks = scaleTicks();
+    lo = max((int16_t)0, lo);
+    hi = min((int16_t)(ticks - 1), hi);
+    int a0 = SCALE_ROTATION + lo * SCALE_SWEEP / (ticks - 1) - 3;
+    int a1 = SCALE_ROTATION + hi * SCALE_SWEEP / (ticks - 1) + 3;
+    a0 = ((a0 % 360) + 360) % 360;
+    a1 = ((a1 % 360) + 360) % 360;
+
+    lv_area_t o, inv;
+    lv_obj_get_coords(scaleObj, &o);
+    lv_draw_arc_get_area(o.x1 + SCALE_SIZE / 2, o.y1 + SCALE_SIZE / 2, SCALE_SIZE / 2, a0, a1,
+                         SCALE_RING_W, true, &inv);
+    lv_obj_invalidate_area(scaleObj, &inv);
+}
+
+// Подсветка: засечки 0..idx горят полностью, следующая — с яркостью level/SCALE_LEVELS
+static void applyScaleLit(int16_t idx, uint8_t level, bool red)
+{
+    if (!activeScale)
         return;
-    if (red != litRed)
-    {
-        lv_color_t c = red ? COL_ERR : COL_OK;
-        lv_style_set_line_color(&stLitInd, c);
-        lv_style_set_line_color(&stLitItems, c);
-        lv_style_set_text_color(&stLitInd, red ? COL_ERR : COL_TEXT);
-    }
+    bool full = (litIdx == -2) || (red != litRed);
+    if (!full && idx == litIdx && level == litLevel)
+        return;
+    int16_t old = litIdx;
     litIdx = idx;
+    litLevel = level;
     litRed = red;
+
+    lv_color_t lit = red ? COL_ERR : COL_OK;
+    lv_color_t litText = red ? COL_ERR : COL_TEXT;
+    if (full)
+    {
+        lv_style_set_line_color(&stLitInd, lit);
+        lv_style_set_line_color(&stLitItems, lit);
+        lv_style_set_text_color(&stLitInd, litText);
+    }
+
     if (idx < 0)
         lv_scale_section_set_range(litSec, 32767, -32768);   // ничего не горит
     else
         lv_scale_section_set_range(litSec, activeScale->min, activeScale->min + idx * activeScale->tickStep);
-    lv_obj_invalidate(scaleObj);
+
+    int16_t p = idx + 1;   // растущая засечка
+    if (level > 0 && p < scaleTicks())
+    {
+        int32_t v = activeScale->min + p * activeScale->tickStep;
+        bool inZone = v >= activeScale->redFrom;
+        uint8_t m = (uint8_t)(level * 255 / SCALE_LEVELS);
+        lv_style_set_line_color(&stPartInd, lv_color_mix(lit, inZone ? COL_ZONE_IND : COL_TICK, m));
+        lv_style_set_line_color(&stPartItems, lv_color_mix(lit, inZone ? COL_ZONE_ITEM : COL_TICK_MINOR, m));
+        lv_style_set_text_color(&stPartInd, lv_color_mix(litText, inZone ? COL_ZONE_TEXT : COL_DIM, m));
+        lv_scale_section_set_range(partSec, v, v);
+    }
+    else
+        lv_scale_section_set_range(partSec, 32767, -32768);
+
+    if (full)
+        lv_obj_invalidate(scaleObj);
+    else
+        invalidateTicks(min(old, idx), max(old, idx) + 2);
+}
+
+// Вызывается каждый кадр: target — реальное значение в единицах шкалы
+static void updateScale(float target)
+{
+    if (!activeScale)
+        return;
+    const ScaleDef *d = activeScale;
+    target = constrain(target, (float)d->min, (float)d->max);
+
+    uint32_t now = millis();
+    float dt = (float)min((uint32_t)200, now - scaleLastMs);
+    scaleLastMs = now;
+    if (!scaleInited)
+    {
+        dispPos = target;
+        scaleInited = true;
+    }
+    else
+    {
+        float tau = target > dispPos ? SCALE_TAU_UP_MS : SCALE_TAU_DOWN_MS;
+        dispPos += (target - dispPos) * (dt / (tau + dt));
+        if (fabsf(target - dispPos) < 0.02f * d->tickStep)
+            dispPos = target;
+    }
+
+    float pos = (dispPos - d->min) / d->tickStep;
+    int16_t n = (d->max - d->min) / d->tickStep;
+    int16_t idx;
+    uint8_t level = 0;
+    if (pos >= n)
+        idx = n;
+    else if (pos <= 0)
+        idx = -1;
+    else
+    {
+        int16_t fl = (int16_t)pos;
+        idx = fl - 1;
+        level = (uint8_t)((pos - fl) * SCALE_LEVELS);
+    }
+    applyScaleLit(idx, level, dispPos >= d->redFrom);
 }
 
 // Подстановка параметров шкалы при смене страницы
@@ -355,10 +460,9 @@ static void configureScale(const ScaleDef *d)
 
     activeScale = d;
     litIdx = -2;
+    litLevel = 0;
     litRed = false;
-    lv_style_set_line_color(&stLitInd, COL_OK);
-    lv_style_set_line_color(&stLitItems, COL_OK);
-    lv_style_set_text_color(&stLitInd, COL_TEXT);
+    scaleInited = false;
 
     uint16_t ticks = (d->max - d->min) / d->tickStep + 1;
     uint8_t majors = (ticks - 1) / d->majorEvery + 1;
@@ -381,26 +485,36 @@ static void configureScale(const ScaleDef *d)
         lv_scale_section_set_range(zoneSec, d->redFrom, d->max);
     else
         lv_scale_section_set_range(zoneSec, 32767, -32768);
-    setScaleLit(-1, false);
+    applyScaleLit(-1, 0, false);
 }
 
 static void createScale(lv_obj_t *parent)
 {
+    // горящие засечки (основные 4 px, обычные 2 px — шаг 100 об/мин плотный)
     lv_style_init(&stLitInd);
     lv_style_set_line_color(&stLitInd, COL_OK);
     lv_style_set_text_color(&stLitInd, COL_TEXT);
     lv_style_set_line_width(&stLitInd, 4);
     lv_style_init(&stLitItems);
     lv_style_set_line_color(&stLitItems, COL_OK);
-    lv_style_set_line_width(&stLitItems, 3);
+    lv_style_set_line_width(&stLitItems, 2);
+
+    // «растущая» засечка: цвет задаётся каждый кадр
+    lv_style_init(&stPartInd);
+    lv_style_set_line_color(&stPartInd, COL_TICK);
+    lv_style_set_text_color(&stPartInd, COL_DIM);
+    lv_style_set_line_width(&stPartInd, 4);
+    lv_style_init(&stPartItems);
+    lv_style_set_line_color(&stPartItems, COL_TICK_MINOR);
+    lv_style_set_line_width(&stPartItems, 2);
 
     lv_style_init(&stZoneInd);
-    lv_style_set_line_color(&stZoneInd, lv_color_hex(0x7A2A2A));
-    lv_style_set_text_color(&stZoneInd, lv_color_hex(0xB04A4A));
+    lv_style_set_line_color(&stZoneInd, COL_ZONE_IND);
+    lv_style_set_text_color(&stZoneInd, COL_ZONE_TEXT);
     lv_style_set_line_width(&stZoneInd, 4);
     lv_style_init(&stZoneItems);
-    lv_style_set_line_color(&stZoneItems, lv_color_hex(0x5A2020));
-    lv_style_set_line_width(&stZoneItems, 3);
+    lv_style_set_line_color(&stZoneItems, COL_ZONE_ITEM);
+    lv_style_set_line_width(&stZoneItems, 2);
 
     scaleObj = lv_scale_create(parent);
     lv_obj_remove_style_all(scaleObj);
@@ -416,18 +530,23 @@ static void createScale(lv_obj_t *parent)
     lv_obj_set_style_arc_opa(scaleObj, LV_OPA_TRANSP, LV_PART_MAIN);  // без линии-дуги
     lv_obj_set_style_length(scaleObj, SCALE_MAJOR_LEN, LV_PART_INDICATOR);
     lv_obj_set_style_line_width(scaleObj, 4, LV_PART_INDICATOR);
-    lv_obj_set_style_line_color(scaleObj, lv_color_hex(0x4A4F58), LV_PART_INDICATOR);
+    lv_obj_set_style_line_color(scaleObj, COL_TICK, LV_PART_INDICATOR);
     lv_obj_set_style_text_font(scaleObj, FONT_SMALL, LV_PART_INDICATOR);
     lv_obj_set_style_text_color(scaleObj, COL_DIM, LV_PART_INDICATOR);
     lv_obj_set_style_length(scaleObj, SCALE_MINOR_LEN, LV_PART_ITEMS);
-    lv_obj_set_style_line_width(scaleObj, 3, LV_PART_ITEMS);
-    lv_obj_set_style_line_color(scaleObj, lv_color_hex(0x30343B), LV_PART_ITEMS);
+    lv_obj_set_style_line_width(scaleObj, 2, LV_PART_ITEMS);
+    lv_obj_set_style_line_color(scaleObj, COL_TICK_MINOR, LV_PART_ITEMS);
 
-    // первая добавленная секция имеет приоритет: подсветка важнее красной зоны
+    // порядок добавления = приоритет: горящие > растущая > красная зона
     litSec = lv_scale_add_section(scaleObj);
     lv_scale_section_set_style(litSec, LV_PART_INDICATOR, &stLitInd);
     lv_scale_section_set_style(litSec, LV_PART_ITEMS, &stLitItems);
     lv_scale_section_set_range(litSec, 32767, -32768);
+
+    partSec = lv_scale_add_section(scaleObj);
+    lv_scale_section_set_style(partSec, LV_PART_INDICATOR, &stPartInd);
+    lv_scale_section_set_style(partSec, LV_PART_ITEMS, &stPartItems);
+    lv_scale_section_set_range(partSec, 32767, -32768);
 
     zoneSec = lv_scale_add_section(scaleObj);
     lv_scale_section_set_style(zoneSec, LV_PART_INDICATOR, &stZoneInd);
@@ -728,10 +847,7 @@ static void updateGauge()
         {
             formatValue(buf, sizeof(buf), sp);
             setText(scaleSlot.value, buf);
-            int sv = paramHasValue(*sp) ? (int)lroundf(paramDisplayValue(*sp) * activeScale->mult) : activeScale->min;
-            sv = constrain(sv, (int)activeScale->min, (int)activeScale->max);
-            setScaleLit(sv <= activeScale->min ? (int16_t)-1 : (int16_t)((sv - activeScale->min) / activeScale->tickStep),
-                        sv >= activeScale->redFrom);
+            updateScale(paramHasValue(*sp) ? paramDisplayValue(*sp) * activeScale->mult : (float)activeScale->min);
         }
     }
     for (uint8_t i = 0; i < viewCount; i++)

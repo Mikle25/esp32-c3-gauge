@@ -181,7 +181,7 @@ static const bmw_pid_entry b48_pid_data_data[] = {
     {0x581E, "Intake air temperature, linearized and converted", "C", "unsigned char", 0.75, 1, -48, "IATL", 1},
     {0x5820, "Status of terminal 15", "", "unsigned char", 1, 1, 0, "T15", 1},
     {0x5821, "Control unit temperature", "C", "unsigned char", 0.75, 1, -48, "ECUT", 1},
-    {0x5822, "Oil temperature", "C", "unsigned char", 1, 1, -60, "OILT", 1},
+    {0x5822, "Oil temperature", "C", "unsigned char", 1, 1, -60, "OILT", 0},
     {0x5823, "Shutdown time", "s", "unsigned int", 1, 1, 0, "SDTM", 1},
     {0x5825, "Tension", "V", "signed int", 1, 100, 0, "VOLT", 1},
     {0x5826, "Throttle valve angle from potentiometer 1", "% DK", "unsigned char", 100, 255, 0, "TP1", 1},

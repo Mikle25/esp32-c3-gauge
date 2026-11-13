@@ -4,6 +4,8 @@
 #if defined(DISPLAY_OLED)
 
 #include "ui/oled/icons.h"
+#include "ui/oled/icons_bitmap.h"
+#include "ui/icon_map.h"
 #include "ui/menu_state.h"
 #include "ui/ui_common.h"
 #include "config/hardware_config.h"
@@ -150,39 +152,54 @@ static void shiftFrameRight(uint8_t dx)
     }
 }
 
-static void drawRow(const OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
+// Шапка параметра: иконка (если есть) и справа от неё мелкие единицы.
+// big = иконка 16x16, иначе 8x8. Возвращает true, если что-то нарисовано.
+static bool drawHeader(uint16_t pid, const OBDParameter *p, int16_t x, int16_t y, bool big)
+{
+    IconType ic = iconForPid(pid);
+    const uint8_t sz = big ? 16 : 8;
+    bool any = false;
+    if (ic != ICON_NONE)
+    {
+        display.drawBitmap(x, y, big ? ICON16[ic] : ICON8[ic], sz, sz, SSD1306_WHITE);
+        x += sz + 3;
+        any = true;
+    }
+    if (p->units && p->units[0] != '\0')
+    {
+        display.setTextSize(1);
+        display.setCursor(x, y + (sz - 8) / 2);
+        display.print(p->units);
+        any = true;
+    }
+    return any;
+}
+
+static void drawRow(uint16_t pid, const OBDParameter *p, uint8_t y, uint8_t rowH, uint8_t valueSize)
 {
     char buf[16];
     formatValue(buf, sizeof(buf), p);
 
     uint8_t valueW = textWidth(buf, valueSize);
-    bool hasUnits = (p->units && p->units[0] != '\0');
-
-    display.setTextSize(valueSize);
     uint8_t valueH = (valueSize == 2) ? 16 : 8;
     uint8_t valueY = y + (rowH - valueH) / 2;
 
-    if (!hasUnits)
+    // слева: иконка и единицы (на одном уровне со значением), справа: значение
+    bool hasHeader = iconForPid(pid) != ICON_NONE || (p->units && p->units[0] != '\0');
+    if (hasHeader)
     {
-        display.setCursor((128 - valueW) / 2, valueY);
+        drawHeader(pid, p, 2, valueY, true);
+        display.setTextSize(valueSize);
+        display.setCursor(SCREEN_WIDTH - valueW - 2, valueY);
         display.print(buf);
     }
     else
     {
-        const char *leftText = hasUnits ? p->units : p->label;
-        if (leftText && leftText[0] != '\0')
-        {
-            display.setTextSize(1);
-            display.setCursor(2, valueY + valueH - 8);   // низ строки единиц — на уровне низа значения
-            display.print(leftText);
-        }
         display.setTextSize(valueSize);
-        display.setCursor(128 - valueW - 2, valueY);
+        display.setCursor((SCREEN_WIDTH - valueW) / 2, valueY);
         display.print(buf);
     }
 }
-
-// Область данных — весь экран (0..63): верхней панели нет
 
 static void drawLayout1(DisplayPage &page)
 {
@@ -190,9 +207,7 @@ static void drawLayout1(DisplayPage &page)
     if (!p)
         return;
 
-    display.setTextSize(1);
-    display.setCursor(2, 2);
-    display.print(p->units);
+    drawHeader(pageOledPid(page, 0), p, 2, 0, true);
 
     char buf[16];
     formatValue(buf, sizeof(buf), p);
@@ -205,27 +220,23 @@ static void drawLayout1(DisplayPage &page)
 static void drawLayout2(DisplayPage &page)
 {
     const uint8_t rowH = 32;
+    const uint8_t ROW2_SHIFT_Y = 3;   // параметры чуть ниже центра строки; разделитель на месте
     display.drawLine(0, rowH, SCREEN_WIDTH, rowH, SSD1306_WHITE);
 
     for (uint8_t i = 0; i < 2; i++)
     {
         OBDParameter *p = findParamByPid(pageOledPid(page, i));
         if (p)
-            drawRow(p, i * rowH, rowH, 2);
+            drawRow(pageOledPid(page, i), p, i * rowH + ROW2_SHIFT_Y, rowH, 2);
     }
 }
 
-// Ячейка: единицы мелко в левом верхнем углу, значение (size 2) по центру ячейки
-static void drawCell(const OBDParameter *p, int16_t x, int16_t y, int16_t w, int16_t h)
+// Ячейка: иконка и мелкие единицы в левом верхнем углу, значение (size 2) по центру ячейки
+static void drawCell(uint16_t pid, const OBDParameter *p, int16_t x, int16_t y, int16_t w, int16_t h)
 {
     char buf[16];
     formatValue(buf, sizeof(buf), p);
-    if (p->units && p->units[0] != '\0')
-    {
-        display.setTextSize(1);
-        display.setCursor(x + 2, y + 2);
-        display.print(p->units);
-    }
+    drawHeader(pid, p, x + 2, y + 2, false);
     display.setTextSize(2);
     uint8_t vw = textWidth(buf, 2);
     display.setCursor(x + (w - vw) / 2, y + 12 + (h - 32) / 2 + 2);
@@ -244,12 +255,7 @@ static void drawLayout3(DisplayPage &page)
     {
         char buf[16];
         formatValue(buf, sizeof(buf), p1);
-        if (p1->units && p1->units[0] != '\0')
-        {
-            display.setTextSize(1);
-            display.setCursor(2, 2);
-            display.print(p1->units);
-        }
+        drawHeader(pageOledPid(page, 0), p1, 2, 2, false);
         display.setTextSize(2);
         display.setCursor((SCREEN_WIDTH - textWidth(buf, 2)) / 2, 8);
         display.print(buf);
@@ -257,10 +263,10 @@ static void drawLayout3(DisplayPage &page)
 
     OBDParameter *p2 = findParamByPid(pageOledPid(page, 1));
     if (p2)
-        drawCell(p2, 0, 33, half, 31);
+        drawCell(pageOledPid(page, 1), p2, 0, 33, half, 31);
     OBDParameter *p3 = findParamByPid(pageOledPid(page, 2));
     if (p3)
-        drawCell(p3, half + 1, 33, half - 1, 31);
+        drawCell(pageOledPid(page, 2), p3, half + 1, 33, half - 1, 31);
 }
 
 static void drawLayout4(DisplayPage &page)
@@ -276,7 +282,7 @@ static void drawLayout4(DisplayPage &page)
             continue;
         int16_t x = (i % 2) ? half + 1 : 0;
         int16_t y = (i / 2) ? 33 : 0;
-        drawCell(p, x, y, (i % 2) ? half - 1 : half, 31);
+        drawCell(pageOledPid(page, i), p, x, y, (i % 2) ? half - 1 : half, 31);
     }
 }
 
