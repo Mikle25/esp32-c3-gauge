@@ -13,6 +13,9 @@ struct DisplayPage
     // Необязательный порядок показа для OLED (опрос и TFT его не используют).
     // oledPids[0] == 0 — брать paramPids. Набор PID должен совпадать с paramPids.
     uint16_t oledPids[MAX_PIDS_PER_PAGE];
+    // PID, для которых на этой странице НЕ показывать подпись (label). Общее для TFT и OLED.
+    // Единицы измерения и значение остаются. Пусто (нули) — подписи у всех.
+    uint16_t hideLabels[MAX_PIDS_PER_PAGE];
 };
 
 // Профиль (пресет) = именованный набор страниц
@@ -45,4 +48,13 @@ static inline uint8_t pageParamCount(const DisplayPage &p)
 static inline uint16_t pageOledPid(const DisplayPage &p, uint8_t i)
 {
     return p.oledPids[0] != 0x0000 ? p.oledPids[i] : p.paramPids[i];
+}
+
+// Показывать ли подпись параметра pid на странице p
+static inline bool pageShowLabel(const DisplayPage &p, uint16_t pid)
+{
+    for (uint8_t i = 0; i < MAX_PIDS_PER_PAGE; i++)
+        if (p.hideLabels[i] == pid && pid != 0x0000)
+            return false;
+    return true;
 }

@@ -10,7 +10,6 @@
 #include "obd/pid_database.h"
 #include "ui/menu_state.h"
 #include "ui/ui_common.h"
-#include "ui/tft/tft_icons.h"
 
 // ============================================================
 //  Палитра и шрифты — всё оформление в одном месте
@@ -26,7 +25,8 @@
 #define FONT_SMALL    (&lv_font_montserrat_14)
 #define FONT_MEDIUM   (&lv_font_montserrat_20)
 #define FONT_LARGE    (&lv_font_montserrat_28)
-#define FONT_UNITS    (&lv_font_montserrat_12)   // единицы справа от значений под шкалой
+#define FONT_UNITS    (&lv_font_montserrat_8)    // единицы рядом со значением/подписью
+#define FONT_UNITS_ALONE (&lv_font_montserrat_10) // единицы над значением (когда подписи нет)
 #define FONT_SIDE_S   (&lv_font_montserrat_20)   // значения под шкалой (3–4 шт.)
 #define FONT_SIDE_L   (&lv_font_montserrat_28)   // значения под шкалой (1–2 шт.)
 #define FONT_HUGE     (&lv_font_montserrat_48)
@@ -122,7 +122,7 @@ static constexpr uint8_t  MAX_DOTS      = 10;
 
 struct Slot
 {
-    lv_obj_t *icon;
+    lv_obj_t *tag;     // подпись параметра (label из базы PID, например OILT)
     lv_obj_t *units;
     lv_obj_t *value;
 };
@@ -135,7 +135,7 @@ static lv_obj_t *overlay, *overlayTitle, *overlayDots[MAX_DOTS];
 // Ячейка: центр блока (иконка/единицы над значением), шрифт, размер иконки.
 // Блок центрируется по видимой высоте цифр, а не по строке шрифта.
 // Иконка ~ 0.75 высоты цифр: HUGE→26, LARGE→18, MEDIUM→16.
-struct Cell { int16_t x, y; const lv_font_t *font; int16_t icon; };
+struct Cell { int16_t x, y; const lv_font_t *font; int16_t icon; };   // icon — «высота шапки»: по ней выбирается шрифт подписи
 static const Cell LAYOUTS[MAX_SLOTS + 1][MAX_SLOTS] = {
     /* 0 */ {},
     /* 1 */ {{CX, 120, FONT_HUGE, 26}},
@@ -163,7 +163,7 @@ static const Line DIVS[MAX_SLOTS + 1][3] = {
 };
 
 static constexpr int16_t HEADER_GAP = 5;   // зазор между иконкой/единицами и цифрами
-static constexpr int16_t ROW_ICON_GAP = 5; // зазор между иконкой и значением в строке
+static constexpr int16_t ROW_ICON_GAP = 5; // зазор между подписью и значением / единицами
 static constexpr int16_t ROW_UNITS_GAP = 4; // зазор между значением и единицами
 
 // Видимые границы цифр относительно верха строки шрифта
@@ -194,59 +194,81 @@ static int16_t visualCenterShift(const lv_font_t *f)
 // Раскладка одной ячейки.
 //  row = false: блок «иконка/единицы над значением» центрируется в (C.x, C.y)
 //  row = true: «иконка слева, значение, единицы справа (мельче)» в одну строку, группа по центру C.x
-static void placeSlot(Slot &sl, const Cell &C, bool hasIcon, bool row = false)
+// Шрифты подписей: на 2–4 px мельче прежних (14→10, 20→14), чтобы не бросались в глаза
+#define FONT_TAG_S    (&lv_font_montserrat_10)
+#define FONT_TAG_L    (&lv_font_montserrat_14)
+static inline const lv_font_t *tagFont(const Cell &C) { return C.icon <= 20 ? FONT_TAG_S : FONT_TAG_L; }
+
+static void placeSlot(Slot &sl, const Cell &C, bool hasTag, bool row = false)
 {
-    int16_t vt, vb, st, sb;
+    int16_t vt, vb, tt = 0, tb = 0;
     digitBounds(C.font, vt, vb);
-    digitBounds(FONT_SMALL, st, sb);
+    const lv_font_t *tf = tagFont(C);
+    digitBounds(tf, tt, tb);
     int16_t valueH = vb - vt;
+    int16_t tagH = tb - tt;
+    bool hasUnits = !lv_obj_has_flag(sl.units, LV_OBJ_FLAG_HIDDEN);
+    const lv_font_t *uf = lv_obj_get_style_text_font(sl.units, LV_PART_MAIN);
+    int16_t ut, ub;
+    digitBounds(uf, ut, ub);
+
+    int16_t tw = 0, uw = 0;
+    if (hasTag)
+    {
+        lv_obj_update_layout(sl.tag);
+        tw = lv_obj_get_width(sl.tag);
+    }
+    if (hasUnits)
+    {
+        lv_obj_update_layout(sl.units);
+        uw = lv_obj_get_width(sl.units);
+    }
 
     if (row)
     {
-        // строка «[иконка] значение единицы», группа центрируется по C.x при любой ширине текста
+        // строка «значение единицы» (группа по центру C.x), подпись — НАД ней по центру.
+        // Позиция значения не зависит от наличия подписи: скрытая подпись оставляет пустое место,
+        // и значения соседних ячеек остаются на одной линии.
         lv_obj_update_layout(sl.value);
         int16_t vw = lv_obj_get_width(sl.value);
-        int16_t uw = lv_obj_get_width(sl.units);
-        bool hasUnits = !lv_obj_has_flag(sl.units, LV_OBJ_FLAG_HIDDEN);
-        int16_t iconW = hasIcon ? C.icon + ROW_ICON_GAP : 0;
         int16_t unitsW = hasUnits ? ROW_UNITS_GAP + uw : 0;
-        int16_t left = C.x - (iconW + vw + unitsW) / 2;
+        int16_t left = C.x - (vw + unitsW) / 2;
 
-        lv_obj_align(sl.value, LV_ALIGN_CENTER, left + iconW + vw / 2 - CX, C.y - visualCenterShift(C.font) - CY);
-        if (hasIcon)
-            lv_obj_align(sl.icon, LV_ALIGN_CENTER, left + C.icon / 2 - CX, C.y - CY);
+        int16_t blockTop = C.y - (tagH + HEADER_GAP + valueH) / 2;
+        int16_t valueCy = blockTop + tagH + HEADER_GAP + valueH / 2;
+        int16_t bottom = valueCy + valueH / 2;   // нижняя кромка цифр
+
+        lv_obj_align(sl.value, LV_ALIGN_CENTER, left + vw / 2 - CX, valueCy - visualCenterShift(C.font) - CY);
+        if (hasTag)
+            lv_obj_align(sl.tag, LV_ALIGN_CENTER, C.x - CX,
+                         blockTop + tagH - tb + lv_font_get_line_height(tf) / 2 - CY);
         if (hasUnits)
-        {
-            // нижняя кромка цифр единиц — на одной линии с нижней кромкой значения
-            const lv_font_t *uf = lv_obj_get_style_text_font(sl.units, LV_PART_MAIN);
-            int16_t ut, ub;
-            digitBounds(uf, ut, ub);
-            int16_t unitsCy = C.y + valueH / 2 - ub + lv_font_get_line_height(uf) / 2;
-            lv_obj_align(sl.units, LV_ALIGN_CENTER, left + iconW + vw + ROW_UNITS_GAP + uw / 2 - CX, unitsCy - CY);
-        }
+            lv_obj_align(sl.units, LV_ALIGN_CENTER, left + vw + ROW_UNITS_GAP + uw / 2 - CX,
+                         bottom - ub + lv_font_get_line_height(uf) / 2 - CY);
         return;
     }
 
-    int16_t headH = hasIcon ? C.icon : (sb - st);
+    int16_t headH = hasTag ? tagH : (ub - ut);
     int16_t blockTop = C.y - (headH + HEADER_GAP + valueH) / 2;
-
     int16_t headCy = blockTop + headH / 2;
     int16_t valueCy = blockTop + headH + HEADER_GAP + valueH / 2;   // видимый центр цифр
+    int16_t headBottom = blockTop + headH;
 
     lv_obj_align(sl.value, LV_ALIGN_CENTER, C.x - CX, valueCy - visualCenterShift(C.font) - CY);
-    if (hasIcon && !lv_obj_has_flag(sl.units, LV_OBJ_FLAG_HIDDEN))
+    if (hasTag && hasUnits)
     {
-        // шапка: иконка и справа от неё мелкие единицы, группа по центру
-        lv_obj_update_layout(sl.units);
-        int16_t uw = lv_obj_get_width(sl.units);
-        int16_t left = C.x - (C.icon + ROW_ICON_GAP + uw) / 2;
-        lv_obj_align(sl.icon, LV_ALIGN_CENTER, left + C.icon / 2 - CX, headCy - CY);
-        lv_obj_align(sl.units, LV_ALIGN_CENTER, left + C.icon + ROW_ICON_GAP + uw / 2 - CX,
-                     headCy - visualCenterShift(lv_obj_get_style_text_font(sl.units, LV_PART_MAIN)) - CY);
+        // шапка: подпись и справа от неё мелкие единицы, группа по центру
+        int16_t left = C.x - (tw + ROW_ICON_GAP + uw) / 2;
+        lv_obj_align(sl.tag, LV_ALIGN_CENTER, left + tw / 2 - CX,
+                     headBottom - tb + lv_font_get_line_height(tf) / 2 - CY);
+        lv_obj_align(sl.units, LV_ALIGN_CENTER, left + tw + ROW_ICON_GAP + uw / 2 - CX,
+                     headBottom - ub + lv_font_get_line_height(uf) / 2 - CY);
         return;
     }
-    lv_obj_align(sl.icon, LV_ALIGN_CENTER, C.x - CX, headCy - CY);
-    lv_obj_align(sl.units, LV_ALIGN_CENTER, C.x - CX, headCy - visualCenterShift(FONT_SMALL) - CY);
+    if (hasTag)
+        lv_obj_align(sl.tag, LV_ALIGN_CENTER, C.x - CX, headBottom - tb + lv_font_get_line_height(tf) / 2 - CY);
+    if (hasUnits)
+        lv_obj_align(sl.units, LV_ALIGN_CENTER, C.x - CX, headCy - visualCenterShift(uf) - CY);
 }
 
 static lv_obj_t *makeFlexRow(lv_obj_t *parent)
@@ -301,9 +323,9 @@ static const Cell SCALE_CELL = {CX, 90, FONT_HUGE, 0};   // без иконки:
 
 // Остальные параметры страницы со шкалой — под центром: 1 → по центру внизу,
 // 2 → слева и справа, 3 → два слева и один справа, 4 → по два с каждой стороны
-// Строка: иконка слева, значение, единицы справа (мельче значения). Зазор между строками SIDE_ROW_GAP
+// Ячейка: подпись над значением, единицы справа от значения (мельче). Зазор между ячейками SIDE_ROW_GAP
 static constexpr int16_t SIDE_ROW_GAP = 10;
-static constexpr int16_t SIDE_ROW_H   = 16;                       // высота строки (иконка 16)
+static constexpr int16_t SIDE_ROW_H   = 29;                       // подпись (над) + зазор + значение
 static constexpr int16_t SIDE_Y       = 185;                      // центр нижней группы
 static constexpr int16_t SIDE_PITCH   = SIDE_ROW_H + SIDE_ROW_GAP;
 static constexpr int16_t SIDE_XL = 77, SIDE_XR = 163;             // центры левой и правой колонок
@@ -553,14 +575,14 @@ static void createScale(lv_obj_t *parent)
     lv_scale_section_set_style(zoneSec, LV_PART_ITEMS, &stZoneItems);
     lv_scale_section_set_range(zoneSec, 32767, -32768);
 
-    scaleSlot.icon = iconCreate(parent);
+    scaleSlot.tag = makeLabel(parent, FONT_SMALL, COL_ACCENT);
     scaleSlot.units = makeLabel(parent, FONT_SMALL, COL_ACCENT);
     scaleSlot.value = makeLabel(parent, FONT_HUGE, COL_TEXT);
 }
 
 static void setScaleHidden(bool hidden)
 {
-    lv_obj_t *all[] = {scaleObj, scaleSlot.icon, scaleSlot.units, scaleSlot.value};
+    lv_obj_t *all[] = {scaleObj, scaleSlot.tag, scaleSlot.units, scaleSlot.value};
     for (lv_obj_t *o : all)
         setHidden(o, hidden);
 }
@@ -574,33 +596,35 @@ static void unitText(char *buf, size_t sz, const OBDParameter *p)
 }
 
 // Настройка одного значения: иконка (или единицы, если иконки нет) над значением
-static void setupSlot(Slot &sl, uint16_t pid, const Cell &C, bool row = false, bool useIcon = true,
+static void setupSlot(Slot &sl, uint16_t pid, const Cell &C, bool row = false, bool useTag = true,
                       bool useUnits = true)
 {
     lv_obj_set_style_text_font(sl.value, C.font, 0);
     setHidden(sl.value, false);
-    IconType ic = useIcon ? iconForPid(pid) : ICON_NONE;
-    if (ic != ICON_NONE)
-        iconSet(sl.icon, ic, C.icon, COL_ACCENT);
-    setHidden(sl.icon, ic == ICON_NONE);
+    const OBDParameter *prm = findParamByPid(pid);
+    bool hasTag = useTag && prm && prm->label && prm->label[0] != '\0';
+    if (hasTag)
+    {
+        lv_obj_set_style_text_font(sl.tag, tagFont(C), 0);
+        setText(sl.tag, prm->label);
+    }
+    setHidden(sl.tag, !hasTag);
     char u[8];
-    unitText(u, sizeof(u), findParamByPid(pid));
+    unitText(u, sizeof(u), prm);
     setText(sl.units, u);
-    // в строке единицы всегда справа от значения, в блоке — над значением вместо иконки
-    // строка: единицы справа от значения; блок с иконкой: единицы справа от иконки (мелко);
-    // блок без иконки: единицы над значением
-    bool smallUnits = row || ic != ICON_NONE;
+    // строка и шапка с подписью: единицы мелкие, приглушённые; без подписи — над значением
+    bool smallUnits = row || hasTag;
     setHidden(sl.units, !useUnits || u[0] == '\0');
-    lv_obj_set_style_text_font(sl.units, smallUnits ? FONT_UNITS : FONT_SMALL, 0);
+    lv_obj_set_style_text_font(sl.units, smallUnits ? FONT_UNITS : FONT_UNITS_ALONE, 0);
     lv_obj_set_style_text_color(sl.units, smallUnits ? COL_DIM : COL_ACCENT, 0);
-    placeSlot(sl, C, ic != ICON_NONE, row);
+    placeSlot(sl, C, hasTag, row);
 }
 
 static void hideSlot(Slot &sl)
 {
     setHidden(sl.value, true);
     setHidden(sl.units, true);
-    setHidden(sl.icon, true);
+    setHidden(sl.tag, true);
 }
 
 // Что показывает текущая страница (заполняется в applyLayout)
@@ -608,7 +632,7 @@ static uint16_t viewPids[MAX_SLOTS];
 static uint8_t viewCount = 0;
 static Cell viewCell[MAX_SLOTS];      // ячейка слота
 static bool viewRow[MAX_SLOTS];       // иконка слева от значения
-static bool viewHasIcon[MAX_SLOTS];
+static bool viewHasTag[MAX_SLOTS];
 static uint16_t viewScalePid = 0;
 
 static void buildView(const DisplayPage &page)
@@ -659,7 +683,7 @@ static void createGauge()
 
     for (uint8_t i = 0; i < MAX_SLOTS; i++)
     {
-        slots[i].icon = iconCreate(gaugeRoot);
+        slots[i].tag = makeLabel(gaugeRoot, FONT_SMALL, COL_ACCENT);
         slots[i].units = makeLabel(gaugeRoot, FONT_SMALL, COL_ACCENT);
         slots[i].value = makeLabel(gaugeRoot, FONT_LARGE, COL_TEXT);
     }
@@ -820,8 +844,11 @@ static void applyLayout(const DisplayPage &page)
         const Cell &C = activeScale ? SIDE[n][i] : LAYOUTS[n][i];
         viewCell[i] = C;
         viewRow[i] = activeScale != nullptr;
-        viewHasIcon[i] = iconForPid(viewPids[i]) != ICON_NONE;
-        setupSlot(slots[i], viewPids[i], C, viewRow[i]);
+        {
+            const OBDParameter *tp = findParamByPid(viewPids[i]);
+            viewHasTag[i] = tp && tp->label && tp->label[0] != '\0' && pageShowLabel(page, viewPids[i]);
+        }
+        setupSlot(slots[i], viewPids[i], C, viewRow[i], pageShowLabel(page, viewPids[i]));
     }
 }
 
@@ -857,7 +884,7 @@ static void updateGauge()
             continue;
         formatValue(buf, sizeof(buf), p);
         if (setText(slots[i].value, buf) && viewRow[i])
-            placeSlot(slots[i], viewCell[i], viewHasIcon[i], true);   // ширина текста изменилась — пересобрать строку
+            placeSlot(slots[i], viewCell[i], viewHasTag[i], true);   // ширина текста изменилась — пересобрать строку
     }
 
     tickOverlay();
