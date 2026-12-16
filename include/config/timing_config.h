@@ -27,8 +27,16 @@ constexpr unsigned long AMBIENT_POLL_INTERVAL_MS = 10UL * 60UL * 1000UL;
 constexpr unsigned long AMBIENT_POLL_TIMEOUT_MS = 1000;
 constexpr unsigned long DTC_SCAN_TIMEOUT_MS     = 2000;
 
-// Питание
-constexpr unsigned long ACTIVE_SLEEP_TIMEOUT_MS = 3600000UL;
+// Питание.
+// Раньше прибор засыпал через час без нажатий кнопок — в том числе во время поездки.
+// Теперь сон зависит от состояния связи и двигателя, а не от кнопок.
+constexpr unsigned long ENGINE_OFF_SLEEP_MS = 15UL * 60UL * 1000UL; // связь есть, обороты ~0 столько времени и без кнопок
+constexpr unsigned long NO_LINK_SLEEP_MS    = 10UL * 60UL * 1000UL; // нет связи с адаптером столько времени и без кнопок
+
+// Монитор здоровья
+constexpr unsigned long HEALTH_TICK_MS          = 250;
+constexpr unsigned long ALERT_SPLASH_WARN_MS    = 3000;  // сколько показывать баннер новой тревоги
+constexpr unsigned long ALERT_SPLASH_CRIT_MS    = 6000;
 
 // Адаптер vLinker
 constexpr unsigned long INIT_CMD_TIMEOUT_MS     = 1500;  // ожидание ответа на одну команду инициализации

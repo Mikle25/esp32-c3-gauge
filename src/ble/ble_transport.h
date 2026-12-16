@@ -7,7 +7,7 @@
 // Потоки: BLE-колбэки только кладут байты в кольцевой буфер. Сборка строк и вызов
 // обработчика выполняются в blePoll(), т.е. в потоке loop() — гонок за данные нет.
 
-typedef void (*BleLineHandler)(const String &line);
+typedef void (*BleLineHandler)(const char *line);
 
 void bleSetLineHandler(BleLineHandler handler);
 void blePoll(); // вызывать каждую итерацию loop()
@@ -19,11 +19,12 @@ bool startBLEConnect();
 bool processConnectAttempts(); // true пока попытки продолжаются
 bool getConnectResult();
 void bleDisconnect();
+void bleShutdown(); // остановить скан и связь (перед сном)
 
 extern volatile bool doConnect;
 extern volatile bool connected;
 
 // Отправка команды (добавляет '\r'), сбрасывает флаг готовности и лог ответа
-bool bleSendLine(const String &cmd);
+bool bleSendLine(const char *cmd);
 bool bleResponseReady();            // получен prompt '>' после последней команды
-const String &bleResponseLog();     // все строки, полученные после последней команды
+const char *bleResponseLog();       // все строки, полученные после последней команды (через '\n')

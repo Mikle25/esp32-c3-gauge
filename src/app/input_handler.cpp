@@ -6,13 +6,13 @@
 #include "config/timing_config.h"
 #include "data/profiles.h"
 #include "obd/dtc.h"
+#include "health/health_monitor.h"
 #include "obd/obd_poller.h"
 #include "ui/display.h"
 #include "ui/menu_state.h"
 
 volatile bool pageChanged = false;
 unsigned long lastUserActivityTime = 0;
-unsigned long lastPidPollTime = 0;
 
 static volatile bool pageButtonPressed = false;
 static unsigned long lastPageDebounceMs = 0;
@@ -49,7 +49,7 @@ static void handlePageButton(unsigned long now)
 }
 
 // ---- профиль-кнопка: удержание в меню = выбор ----
-static void selectProfile(unsigned long now)
+static void selectProfile()
 {
   currentProfile = menuCursor;
   currentPage = 0;
@@ -58,9 +58,7 @@ static void selectProfile(unsigned long now)
   if (deviceState == STATE_ACTIVE)
   {
     clearPageValues(currentPage);
-    resetPollQueue();
-    sendNextPollGroup();
-    lastPidPollTime = now;
+    pollerPageChanged();
   }
   LOGI("PROFILE", "-> %s", profiles[currentProfile].name);
 }
@@ -78,17 +76,22 @@ static void menuSelect(unsigned long now)
   case MENU_MAIN:
     if (menuCursor == 0)      goToMenu(MENU_PROFILES);
     else if (menuCursor == 1) goToMenu(MENU_ERRORS);
+    else if (menuCursor == 2) goToMenu(MENU_HEALTH);
     else                      menuActive = false; // EXIT
     break;
 
   case MENU_PROFILES:
-    if (menuCursor < totalProfiles) selectProfile(now);
+    if (menuCursor < totalProfiles) selectProfile();
     else                            goToMenu(MENU_MAIN); // BACK
     break;
 
   case MENU_ERRORS:
     if (menuCursor == 0) requestDTCs(); // SCAN
     else                 goToMenu(MENU_MAIN); // BACK
+    break;
+
+  case MENU_HEALTH:
+    goToMenu(MENU_MAIN); // любое удержание = назад
     break;
 
   case MENU_ERROR_RESULT:
@@ -113,6 +116,9 @@ static void menuNext()
     break;
   case MENU_ERRORS:
     menuCursor = (menuCursor + 1) % 2;
+    break;
+  case MENU_HEALTH:
+    menuCursor = (menuCursor + 1) % (healthListCount() + 1); // +1 BACK
     break;
   case MENU_ERROR_RESULT:
     if (dtcCount > 0)

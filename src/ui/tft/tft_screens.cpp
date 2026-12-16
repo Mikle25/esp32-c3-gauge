@@ -6,6 +6,7 @@
 #include <string.h>
 #include "config/hardware_config.h"
 #include "data/profiles.h"
+#include "health/health_monitor.h"
 #include "obd/dtc.h"
 #include "obd/pid_database.h"
 #include "ui/menu_state.h"
@@ -130,6 +131,7 @@ static Slot slots[MAX_SLOTS];
 static lv_obj_t *gaugeRoot;
 static lv_obj_t *dividers[3];                 // две горизонтальные + одна вертикальная
 static lv_obj_t *linkDot;
+static lv_obj_t *alertGlyph, *alertBanner; // тревоги монитора здоровья
 static lv_obj_t *overlay, *overlayTitle, *overlayDots[MAX_DOTS];
 
 // Ячейка: центр блока (иконка/единицы над значением), шрифт, размер иконки.
@@ -699,6 +701,21 @@ static void createGauge()
     lv_obj_align(linkDot, LV_ALIGN_BOTTOM_MID, 0, -14);
     setHidden(linkDot, true);
 
+    // тревоги: "!" сверху по центру и баннер снизу (скрыты, пока всё в норме)
+    alertGlyph = makeLabel(scrGauge, FONT_LARGE, COL_WARN);
+    lv_obj_align(alertGlyph, LV_ALIGN_TOP_MID, 0, 14);
+    setText(alertGlyph, "!");
+    setHidden(alertGlyph, true);
+
+    alertBanner = makeLabel(scrGauge, FONT_SMALL, COL_BG);
+    lv_obj_set_width(alertBanner, 150);
+    lv_obj_set_style_text_align(alertBanner, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_radius(alertBanner, 8, 0);
+    lv_obj_set_style_pad_ver(alertBanner, 3, 0);
+    lv_obj_set_style_bg_opa(alertBanner, LV_OPA_COVER, 0);
+    lv_obj_align(alertBanner, LV_ALIGN_BOTTOM_MID, 0, -12);
+    setHidden(alertBanner, true);
+
     // оверлей: название страницы + точки (поверх всего)
     overlay = lv_obj_create(scrGauge);
     lv_obj_remove_style_all(overlay);
@@ -752,7 +769,7 @@ static void startSlide()
 
 static void showOverlay(const DisplayPage &page)
 {
-    setText(overlayTitle, page.label.c_str());
+    setText(overlayTitle, page.label);
     uint8_t total = min((uint8_t)MAX_DOTS, profiles[currentProfile].pageCount);
     for (uint8_t i = 0; i < MAX_DOTS; i++)
     {
@@ -794,9 +811,31 @@ static void tickOverlay()
     }
 }
 
+static void tickAlert()
+{
+    AlertView v = getAlertView();
+    lv_color_t col = v.critical ? COL_ERR : COL_WARN;
+    if (v.banner)
+    {
+        setText(alertBanner, v.text);
+        lv_obj_set_style_bg_color(alertBanner, col, 0);
+    }
+    setHidden(alertBanner, !v.banner);
+
+    bool glyphOn = v.banner || (v.glyph && (!v.critical || blinkPhaseOn()));
+    lv_obj_set_style_text_color(alertGlyph, col, 0);
+    setHidden(alertGlyph, !glyphOn);
+}
+
 static void tickLinkDot()
 {
     LinkStatus st = getLinkStatus();
+    AlertView av = getAlertView();
+    if (av.banner) // баннер занимает место точки связи
+    {
+        setHidden(linkDot, true);
+        return;
+    }
     if (st == LINK_CONNECTED)
     {
         setHidden(linkDot, true);
@@ -889,7 +928,15 @@ static void updateGauge()
 
     tickOverlay();
     if (lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN))
+    {
         tickLinkDot();
+        tickAlert();
+    }
+    else
+    {
+        setHidden(alertBanner, true);
+        setHidden(alertGlyph, true);
+    }
 }
 
 // ============================================================
@@ -955,6 +1002,8 @@ static void dtcItem(uint8_t i, char *b, size_t n)
     snprintf(b, n, "%04X  %c", dtcShortCode(i), dtcStatusChar(i));
 }
 
+static void healthItem(uint8_t i, char *b, size_t n) { healthItemText(i, b, n); }
+
 static void updateMenu()
 {
     switch (menuScreen)
@@ -984,6 +1033,9 @@ static void updateMenu()
         }
         else
             fillList("ERRORS", dtcCount, errorListCursor, dtcItem);
+        break;
+    case MENU_HEALTH:
+        fillList("HEALTH", (uint8_t)healthListCount() + 1, menuCursor, healthItem);
         break;
     }
 }

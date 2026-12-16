@@ -15,7 +15,7 @@ extern bool dtcScanDone;
 extern bool dtcScanActive;
 extern uint32_t dtcScanStartMs;
 
-bool requestDTCs();                  // отправляет "1902FF"
+bool requestDTCs();                         // отправляет "1902FF"
 void clearDTCs();
-void parseDTCResponse(const String &line); // разбор "5902..."
-void checkDtcTimeout();              // вызывать из loop() в STATE_ACTIVE
+void parseDTCResponse(const char *line);    // разбор "5902..."
+void checkDtcTimeout();                     // вызывать из loop() в STATE_ACTIVE

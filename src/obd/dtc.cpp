@@ -3,6 +3,7 @@
 #include "ble/ble_transport.h"
 #include "config/timing_config.h"
 #include "obd/obd_poller.h"
+#include "gauge_core/uds.h"
 
 DTC dtcList[MAX_DTCS];
 uint8_t dtcCount = 0;
@@ -30,28 +31,30 @@ bool requestDTCs()
 
   // 19 02 FF — ReportDTCByStatusMask, все статусы
   LOGI("DTC", "request '1902FF'");
-  sendObdRequest("1902FF");
+  if (!obdSendRequest(REQ_DTC, "1902FF", DTC_SCAN_TIMEOUT_MS))
+  {
+    dtcScanActive = false;
+    resumePidPolling();
+    return false;
+  }
   return true;
 }
 
-void parseDTCResponse(const String &line)
+void parseDTCResponse(const char *line)
 {
   // line без пробелов, например "5902FF2A82000829DC0008..."
-  LOGI("DTC", "raw response '%s'", line.c_str());
-  int idx = line.indexOf("5902");
-  if (idx == -1)
+  LOGI("DTC", "raw response '%s'", line);
+
+  gc::DtcRecord recs[MAX_DTCS];
+  size_t n = 0;
+  if (!gc::parseDtcResponse(line, recs, MAX_DTCS, &n))
     return;
 
-  int pos = idx + 4 + 2; // "5902" + AvailMask (1 байт)
-  dtcCount = 0;
-
-  // Каждый DTC: 3 байта кода + 1 байт статуса = 8 hex-символов
-  while (pos + 8 <= (int)line.length() && dtcCount < MAX_DTCS)
+  dtcCount = (uint8_t)n;
+  for (uint8_t i = 0; i < dtcCount; i++)
   {
-    dtcList[dtcCount].code = strtoul(line.substring(pos, pos + 6).c_str(), nullptr, 16);
-    dtcList[dtcCount].status = (uint8_t)strtoul(line.substring(pos + 6, pos + 8).c_str(), nullptr, 16);
-    dtcCount++;
-    pos += 8;
+    dtcList[i].code = recs[i].code;
+    dtcList[i].status = recs[i].status;
   }
 
   dtcScanActive = false;
@@ -60,7 +63,7 @@ void parseDTCResponse(const String &line)
 
   LOGI("DTC", "parsed %d codes", dtcCount);
   for (uint8_t i = 0; i < dtcCount; i++)
-    LOGI("DTC", "  #%u %06X status=%02X", i, dtcList[i].code, dtcList[i].status);
+    LOGI("DTC", "  #%u %06X status=%02X", i, (unsigned)dtcList[i].code, dtcList[i].status);
 }
 
 void checkDtcTimeout()

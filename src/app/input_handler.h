@@ -8,4 +8,3 @@ void handleInput(unsigned long now);
 // Сигналы для главного цикла
 extern volatile bool pageChanged;
 extern unsigned long lastUserActivityTime;
-extern unsigned long lastPidPollTime; // сбрасывается после немедленной отправки опроса

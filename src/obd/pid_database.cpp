@@ -1,51 +1,27 @@
+#include "hal/log.h"
 #include "obd/pid_database.h"
 #include <string.h>
 #include "config/obd_config.h"
 #include "data/b48_pid_data.h"
 #include "data/gauge_pids.h"
+#include "data/profiles.h"
+#include "gauge_core/smoothing.h"
 
-OBDParameter dbParams[B48_PID_DATA_DATA_COUNT];
-const uint16_t totalParams = B48_PID_DATA_DATA_COUNT;
+static OBDParameter params[MAX_TRACKED_PARAMS];
+static uint8_t trackedCount = 0;
+static uint8_t slotOf[B48_PID_DATA_DATA_COUNT]; // индекс в таблице -> слот в params, 0xFF — нет
+static bool tableSorted = true;
+static OBDParameter *ambientParam = nullptr;
 
-static DataType parseDataTypeStr(const char *s)
+static gc::DataType parseDataTypeStr(const char *s)
 {
-  if (!strcmp(s, "BITFIELD"))      return DT_BITFIELD;
-  if (!strcmp(s, "unsigned char")) return DT_UNSIGNED_CHAR;
-  if (!strcmp(s, "signed char"))   return DT_SIGNED_CHAR;
-  if (!strcmp(s, "unsigned int"))  return DT_UNSIGNED_INT;
-  if (!strcmp(s, "signed int"))    return DT_SIGNED_INT;
-  if (!strcmp(s, "unsigned long")) return DT_UNSIGNED_LONG;
-  return DT_SIGNED_LONG;
-}
-
-uint8_t getDataLength(DataType dt)
-{
-  switch (dt)
-  {
-  case DT_BITFIELD:
-  case DT_UNSIGNED_CHAR:
-  case DT_SIGNED_CHAR:
-    return 1;
-  case DT_UNSIGNED_INT:
-  case DT_SIGNED_INT:
-    return 2;
-  case DT_UNSIGNED_LONG:
-  case DT_SIGNED_LONG:
-    return 4;
-  }
-  return 1;
-}
-
-uint8_t hexToByte(char high, char low)
-{
-  auto nibble = [](char c) -> uint8_t
-  {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return 0;
-  };
-  return (nibble(high) << 4) | nibble(low);
+  if (!strcmp(s, "BITFIELD"))      return gc::DT_BITFIELD;
+  if (!strcmp(s, "unsigned char")) return gc::DT_UNSIGNED_CHAR;
+  if (!strcmp(s, "signed char"))   return gc::DT_SIGNED_CHAR;
+  if (!strcmp(s, "unsigned int"))  return gc::DT_UNSIGNED_INT;
+  if (!strcmp(s, "signed int"))    return gc::DT_SIGNED_INT;
+  if (!strcmp(s, "unsigned long")) return gc::DT_UNSIGNED_LONG;
+  return gc::DT_SIGNED_LONG;
 }
 
 static bool isGaugePid(uint16_t pid)
@@ -56,43 +32,135 @@ static bool isGaugePid(uint16_t pid)
   return false;
 }
 
+// Индекс PID в таблице или -1. Таблица отсортирована по возрастанию (проверяется в init).
+static int findEntryIndex(uint16_t pid)
+{
+  if (tableSorted)
+  {
+    int lo = 0, hi = (int)B48_PID_DATA_DATA_COUNT - 1;
+    while (lo <= hi)
+    {
+      int mid = (lo + hi) / 2;
+      uint16_t v = (uint16_t)b48_pid_data_data[mid].pid;
+      if (v == pid)
+        return mid;
+      if (v < pid)
+        lo = mid + 1;
+      else
+        hi = mid - 1;
+    }
+    return -1;
+  }
+  for (int i = 0; i < (int)B48_PID_DATA_DATA_COUNT; i++)
+    if ((uint16_t)b48_pid_data_data[i].pid == pid)
+      return i;
+  return -1;
+}
+
+const bmw_pid_entry *findPidEntry(uint16_t pid)
+{
+  int i = findEntryIndex(pid);
+  return i < 0 ? nullptr : &b48_pid_data_data[i];
+}
+
 OBDParameter *findParamByPid(uint16_t pid)
 {
-  for (uint16_t i = 0; i < totalParams; i++)
-    if (dbParams[i].pid == pid)
-      return &dbParams[i];
-  return nullptr;
+  int i = findEntryIndex(pid);
+  if (i < 0 || slotOf[i] == 0xFF)
+    return nullptr;
+  return &params[slotOf[i]];
 }
+
+OBDParameter *trackParam(uint16_t pid)
+{
+  int i = findEntryIndex(pid);
+  if (i < 0)
+    return nullptr;
+  if (slotOf[i] != 0xFF)
+    return &params[slotOf[i]];
+  if (trackedCount >= MAX_TRACKED_PARAMS)
+  {
+    LOGE("PID", "tracked PID slots exhausted (%u), PID %04X not tracked", (unsigned)MAX_TRACKED_PARAMS, pid);
+    return nullptr;
+  }
+
+  const bmw_pid_entry &e = b48_pid_data_data[i];
+  OBDParameter &p = params[trackedCount];
+  p.pid          = pid;
+  p.label        = e.label;
+  p.units        = e.units;
+  p.dataType     = parseDataTypeStr(e.data_type);
+  p.decimals     = e.decimals;
+  p.gauge        = isGaugePid(pid);
+  p.multiply     = (float)e.multiply;
+  p.divide       = (float)e.divide;
+  p.add          = (float)e.add;
+  // кэш атмосферы и битовые поля — без сглаживания
+  p.smoothTauMs  = (pid == AMBIENT_PID || p.dataType == gc::DT_BITFIELD) ? 0 : SMOOTH_TAU_MS;
+  p.hasValue     = false;
+  p.value        = 0;
+  p.lastUpdateMs = 0;
+  p.okCount = p.missCount = 0;
+  p.lastReqMs    = 0;
+  slotOf[i] = trackedCount++;
+  if (pid == AMBIENT_PID)
+    ambientParam = &p;
+  return &p;
+}
+
+uint8_t trackedParamCount() { return trackedCount; }
 
 void initObdDatabase()
 {
-  for (uint16_t i = 0; i < totalParams; i++)
-  {
-    const bmw_pid_entry &e = b48_pid_data_data[i];
-    OBDParameter &p = dbParams[i];
-    p.pid          = e.pid;
-    p.label        = e.label;
-    p.units        = e.units;
-    p.dataType     = parseDataTypeStr(e.data_type);
-    p.multiply     = (float)e.multiply;
-    p.divide       = (float)e.divide;
-    p.add          = (float)e.add;
-    p.value        = PARAM_VALUE_UNSET;
-    p.smoothFilter = true;
-    p.decimals     = e.decimals;
-    p.service      = UDS_SERVICE_READ;
-    p.okCount = p.missCount = p.lastUpdateMs = 0;
-    p.gauge        = isGaugePid(e.pid);
-    if (e.pid == AMBIENT_PID)
-      p.smoothFilter = false; // кэш атмосферы — без сглаживания
-  }
+  for (uint16_t i = 1; i < B48_PID_DATA_DATA_COUNT; i++)
+    if (b48_pid_data_data[i].pid <= b48_pid_data_data[i - 1].pid)
+    {
+      tableSorted = false;
+      LOGW("PID", "PID table is not sorted at index %u: falling back to linear search", i);
+      break;
+    }
+
+  memset(slotOf, 0xFF, sizeof(slotOf));
+  trackedCount = 0;
+  ambientParam = nullptr;
+
+  // PID всех страниц всех профилей
+  for (uint8_t pi = 0; pi < totalProfiles; pi++)
+    for (uint8_t pg = 0; pg < profiles[pi].pageCount; pg++)
+    {
+      const DisplayPage &page = profiles[pi].pages[pg];
+      for (uint8_t k = 0; k < MAX_PIDS_PER_PAGE; k++)
+      {
+        if (page.paramPids[k] && !trackParam(page.paramPids[k]))
+          LOGW("PID", "profile '%s' page '%s': PID %04X is not in the table", profiles[pi].name, page.label, page.paramPids[k]);
+        if (page.oledPids[k])
+          trackParam(page.oledPids[k]);
+      }
+      if (page.scalePid)
+        trackParam(page.scalePid);
+    }
+
+  trackParam(AMBIENT_PID);
+  trackParam(RPM_PID);
+  LOGI("PID", "table=%u PIDs, tracked=%u (of %u slots), %u B RAM", (unsigned)B48_PID_DATA_DATA_COUNT,
+       (unsigned)trackedCount, (unsigned)MAX_TRACKED_PARAMS, (unsigned)sizeof(params));
 }
 
-float executeConversionFormula(int32_t raw, const OBDParameter *param)
+void paramClear(OBDParameter &p) { p.hasValue = false; }
+
+uint32_t paramAgeMs(const OBDParameter &p, uint32_t nowMs)
 {
-  if (param->dataType == DT_BITFIELD || param->divide == 0)
-    return (float)raw;
-  return (((float)raw * param->multiply) / param->divide) + param->add;
+  return p.hasValue ? (uint32_t)(nowMs - p.lastUpdateMs) : 0xFFFFFFFFu;
+}
+
+void paramApplyValue(OBDParameter &p, float newVal, uint32_t nowMs)
+{
+  if (p.hasValue)
+    p.value = gc::smoothStep(p.value, newVal, (uint32_t)(nowMs - p.lastUpdateMs), p.smoothTauMs);
+  else
+    p.value = newVal;
+  p.hasValue = true;
+  p.lastUpdateMs = nowMs;
 }
 
 // Значение для показа: для gauge-PID вычитается атмосферное давление (если оно уже получено)
@@ -100,8 +168,19 @@ float paramDisplayValue(const OBDParameter &param)
 {
   if (!param.gauge)
     return param.value;
-  const OBDParameter *amb = findParamByPid(AMBIENT_PID);
-  if (!amb || !paramHasValue(*amb))
+  if (!ambientParam)
+    ambientParam = findParamByPid(AMBIENT_PID);
+  if (!ambientParam || !ambientParam->hasValue)
     return param.value;
-  return param.value - amb->value;
+  return param.value - ambientParam->value;
+}
+
+bool pidDidLookup(uint16_t did, gc::DidInfo *out, void *)
+{
+  const OBDParameter *p = findParamByPid(did);
+  if (!p)
+    return false;
+  out->len = gc::dataLength(p->dataType);
+  out->isSigned = gc::dataIsSigned(p->dataType);
+  return true;
 }

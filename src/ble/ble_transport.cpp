@@ -2,6 +2,7 @@
 #include "ble/ble_transport.h"
 #include "config/ble_config.h"
 #include "config/timing_config.h"
+#include "gauge_core/elm_line.h"
 
 
 volatile bool doConnect = false;
@@ -63,30 +64,38 @@ static void rxClear()
 }
 
 // ============================================================
-//  RX: сборка строк (только в потоке loop)
+//  RX: сборка строк (только в потоке loop; сам разбор — gauge_core/elm_line)
 // ============================================================
-static constexpr size_t RX_LINE_MAX = 512;
-static char lineBuf[RX_LINE_MAX];
-static size_t lineLen = 0;
+static gc::ElmLineAssembler assembler;
 static bool responseReady = false;
 static unsigned long lastTxMs = 0;
-static String responseLog;
+static char responseLog[512]; // все строки ответа после последней команды (для init адаптера)
+static size_t responseLogLen = 0;
 
-static bool isHex(char c)
+static void responseLogClear()
 {
-    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+    responseLog[0] = '\0';
+    responseLogLen = 0;
+}
+
+static void responseLogAppend(const char *line)
+{
+    size_t n = strlen(line);
+    if (responseLogLen + n + 2 > sizeof(responseLog))
+        return;
+    memcpy(responseLog + responseLogLen, line, n);
+    responseLogLen += n;
+    responseLog[responseLogLen++] = '\n';
+    responseLog[responseLogLen] = '\0';
 }
 
 static void onPrompt()
 {
-    if (lineLen > 0)
+    if (assembler.length() > 0)
     {
-        lineBuf[lineLen] = '\0';
-        String line(lineBuf);
-        lineLen = 0;
-        if (responseLog.length() < 512)
-            responseLog += line + "\n";
-        LOGI("RX", "'%s' (+%lu ms)", line.c_str(), millis() - lastTxMs);
+        const char *line = assembler.line();
+        responseLogAppend(line);
+        LOGI("RX", "'%s' (+%lu ms)", line, millis() - lastTxMs);
         if (lineHandler)
             lineHandler(line);
     }
@@ -97,40 +106,6 @@ static void onPrompt()
     responseReady = true;
 }
 
-// Многокадровый ответ ELM: "00B" (длина) "0:5902.." "1:.." ... "A:.."
-// Префикс кадра "N:" убираем; перед "0:" стоит заголовок длины (3 hex) — его тоже.
-static void onFrameMarker()
-{
-    if (lineLen == 0)
-        return;
-    char idx = lineBuf[--lineLen];
-    if (!isHex(idx))
-        return;
-    if (idx == '0' && lineLen == 3 && isHex(lineBuf[0]) && isHex(lineBuf[1]) && isHex(lineBuf[2]))
-        lineLen = 0; // заголовок длины
-}
-
-static void feedChar(char c)
-{
-    switch (c)
-    {
-    case '>':
-        onPrompt();
-        break;
-    case '\r':
-    case '\n':
-    case ' ':
-        break;
-    case ':':
-        onFrameMarker();
-        break;
-    default:
-        if (lineLen < RX_LINE_MAX - 1)
-            lineBuf[lineLen++] = c;
-        break;
-    }
-}
-
 void blePoll()
 {
     uint8_t chunk[64];
@@ -139,7 +114,8 @@ void blePoll()
     {
         LOGT("RAW", "%u bytes", (unsigned)n);
         for (size_t i = 0; i < n; i++)
-            feedChar((char)chunk[i]);
+            if (assembler.feed((char)chunk[i]))
+                onPrompt();
     }
 
     if (rxOverflows)
@@ -150,7 +126,7 @@ void blePoll()
 }
 
 bool bleResponseReady() { return responseReady; }
-const String &bleResponseLog() { return responseLog; }
+const char *bleResponseLog() { return responseLog; }
 
 // Колбэк BLE-задачи: только копирование байтов
 static void notifyCallback(BLERemoteCharacteristic *, uint8_t *pData, size_t length, bool)
@@ -161,17 +137,23 @@ static void notifyCallback(BLERemoteCharacteristic *, uint8_t *pData, size_t len
 // ============================================================
 //  TX
 // ============================================================
-bool bleSendLine(const String &cmd)
+bool bleSendLine(const char *cmd)
 {
     if (!connected || pWriteCharacteristic == nullptr)
         return false;
+    char payload[48];
+    int n = snprintf(payload, sizeof(payload), "%s\r", cmd);
+    if (n < 0 || (size_t)n >= sizeof(payload))
+    {
+        LOGE("TX", "command too long (%d)", n);
+        return false;
+    }
     responseReady = false;
-    responseLog = "";
+    responseLogClear();
     lastTxMs = millis();
-    LOGI("TX", "'%s'", cmd.c_str());
-    String payload = cmd + "\r";
+    LOGI("TX", "'%s'", cmd);
     bool withResponse = !pWriteCharacteristic->canWriteNoResponse();
-    pWriteCharacteristic->writeValue((uint8_t *)payload.c_str(), payload.length(), withResponse);
+    pWriteCharacteristic->writeValue((uint8_t *)payload, (size_t)n, withResponse);
     return true;
 }
 
@@ -269,7 +251,7 @@ void restartScan()
     connected = false;
     doConnect = false;
     rxClear();
-    lineLen = 0;
+    assembler.reset();
 
     scanComplete = false;
     BLEDevice::getScan()->start(SCAN_TIME_SECONDS, onScanComplete, false);
@@ -402,9 +384,9 @@ static bool doSingleConnect()
     }
 
     rxClear();
-    lineLen = 0;
+    assembler.reset();
     responseReady = true;
-    responseLog = "";
+    responseLogClear();
     connected = true;
     LOGI("CONNECT", "SUCCESS!");
     return true;
@@ -450,4 +432,16 @@ void bleDisconnect()
     if (pClient != nullptr)
         pClient->disconnect();
     connected = false;
+}
+
+void bleShutdown()
+{
+    if (scanActive)
+    {
+        BLEDevice::getScan()->stop();
+        scanActive = false;
+    }
+    doConnect = false;
+    connectInProgress = false;
+    bleDisconnect();
 }

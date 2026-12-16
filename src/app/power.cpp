@@ -3,11 +3,15 @@
 #include <driver/gpio.h>
 #include "esp_sleep.h"
 #include "config/hardware_config.h"
+#include "ble/ble_transport.h"
 #include "hal/led.h"
+#include "trip/trip_log.h"
 #include "ui/display.h"
 
 void goToSleep()
 {
+  tripEnd("sleep");
+  bleShutdown(); // тихо отключить BLE перед сном
   showDisplayMessage("SLEEP MODE...");
   ledOff();
   delay(2000);

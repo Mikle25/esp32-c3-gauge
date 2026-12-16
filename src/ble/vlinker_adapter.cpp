@@ -1,6 +1,7 @@
 #include "hal/log.h"
 #include "ble/vlinker_adapter.h"
 #include <Arduino.h>
+#include <string.h>
 #include "ble/ble_transport.h"
 #include "config/timing_config.h"
 
@@ -56,11 +57,11 @@ AdapterInitStatus adapterInitStep()
     return ADAPTER_INIT_RUNNING;
 
   LOGI("AT", "%-18s -> ok=%d resp='%s'", INIT_COMMANDS[cmdIndex],
-                (int)ready, bleResponseLog().c_str());
+                (int)ready, bleResponseLog());
 
   if (cmdIndex == COMMAND_COUNT - 1)
   {
-    if (ready && bleResponseLog().indexOf("5003") != -1)
+    if (ready && strstr(bleResponseLog(), "5003") != nullptr)
     {
       LOGI("INIT", "СЕССИЯ 10 03 АКТИВИРОВАНА НА МОТОРЕ!");
       return ADAPTER_INIT_OK;

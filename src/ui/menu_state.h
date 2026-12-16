@@ -7,7 +7,8 @@ enum MenuScreen
     MENU_MAIN,
     MENU_PROFILES,
     MENU_ERRORS,
-    MENU_ERROR_RESULT
+    MENU_ERROR_RESULT,
+    MENU_HEALTH
 };
 
 extern bool menuActive;
@@ -15,5 +16,5 @@ extern MenuScreen menuScreen;
 extern uint8_t menuCursor;
 extern uint8_t errorListCursor;
 
-constexpr uint8_t MAIN_MENU_COUNT = 3;
-extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, EXIT
+constexpr uint8_t MAIN_MENU_COUNT = 4;
+extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, HEALTH, EXIT

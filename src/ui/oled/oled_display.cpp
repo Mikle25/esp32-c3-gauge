@@ -65,6 +65,28 @@ static void drawLinkIcon()
     display.drawBitmap(SCREEN_WIDTH - 8, 0, getStatusIcon(), 8, 8, SSD1306_WHITE);
 }
 
+// Тревога: баннер внизу (инвертированная полоса) либо мигающий "!" слева от значка связи
+static void drawAlert()
+{
+    AlertView v = getAlertView();
+    if (v.banner)
+    {
+        display.fillRect(0, SCREEN_HEIGHT - 11, SCREEN_WIDTH, 11, SSD1306_WHITE);
+        display.setTextColor(SSD1306_BLACK);
+        display.setTextSize(1);
+        display.setCursor(2, SCREEN_HEIGHT - 9);
+        display.print(v.critical ? "!! " : "! ");
+        display.print(v.text);
+        display.setTextColor(SSD1306_WHITE);
+    }
+    else if (v.glyph && (v.critical ? blinkPhaseOn() : true))
+    {
+        display.setTextSize(1);
+        display.setCursor(SCREEN_WIDTH - 16, 0);
+        display.print('!');
+    }
+}
+
 // ---------- переход между страницами ----------
 // При смене страницы на OVERLAY_MS показываются название и точки-индикатор,
 // затем страница «въезжает» справа за SLIDE_MS.
@@ -80,8 +102,7 @@ static uint32_t slideUntil = 0;     // millis(), до которого идёт 
 // Название: крупно (size 2) если помещается, иначе size 1 с переносом по словам на 2 строки
 static void drawOverlay()
 {
-    const String &label = getCurrentPage().label;
-    String text = label;
+    String text = getCurrentPage().label;
     text.trim();
 
     const uint8_t cols1 = SCREEN_WIDTH / 6;   // символов в строке size 1
@@ -478,6 +499,31 @@ static void drawMenuErrorResult()
     }
 }
 
+static void drawMenuHealth()
+{
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print("HEALTH");
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+
+    const uint8_t rows = 4, lineH = 12, y0 = 14;
+    uint8_t total = (uint8_t)healthListCount() + 1; // + BACK
+    uint8_t first = (menuCursor >= rows) ? menuCursor - rows + 1 : 0;
+    char buf[24];
+    for (uint8_t i = 0; i < rows && first + i < total; i++)
+    {
+        uint8_t idx = first + i, y = y0 + i * lineH;
+        if (idx == menuCursor && blinkPhaseOn())
+        {
+            display.setCursor(0, y);
+            display.print(">");
+        }
+        healthItemText(idx, buf, sizeof(buf));
+        display.setCursor(10, y);
+        display.print(buf);
+    }
+}
+
 static void drawMenu()
 {
     switch (menuScreen)
@@ -493,6 +539,9 @@ static void drawMenu()
         break;
     case MENU_ERROR_RESULT:
         drawMenuErrorResult();
+        break;
+    case MENU_HEALTH:
+        drawMenuHealth();
         break;
     }
 }
@@ -526,6 +575,7 @@ static void drawFrame()
     {
         drawOverlay();
         drawLinkIcon();
+        drawAlert();
         display.display();
         return;
     }
@@ -561,6 +611,7 @@ static void drawFrame()
     }
 
     drawLinkIcon();
+    drawAlert();
     display.display();
 }
 // ============================================================
