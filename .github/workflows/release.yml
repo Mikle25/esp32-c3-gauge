@@ -29,6 +29,8 @@ jobs:
 
       - run: pip install platformio==6.1.18
 
+      - run: python3 -m unittest discover -s tools
+
       - run: pio test -e native
 
       - name: Build

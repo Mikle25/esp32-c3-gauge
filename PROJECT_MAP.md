@@ -11,7 +11,7 @@
 | Что | Где |
 |---|---|
 | Страницы и профили на экране | заводские: [src/data/factory_settings.h](src/data/factory_settings.h); на приборе их заменяет файл `/settings.json` |
-| Добавить PID или поправить формулу | [src/data/b48_pid_data.h](src/data/b48_pid_data.h) (по возрастанию номера PID) |
+| Добавить PID или поправить формулу | [data/pids.csv](data/pids.csv), затем `python3 tools/gen_pids.py` (файл `src/data/b48_pid_data.h` руками не править) |
 | Показывать избыточное давление вместо абсолютного | [src/data/gauge_pids.h](src/data/gauge_pids.h) |
 | Пороги тревог | [src/health/health_rules.cpp](src/health/health_rules.cpp) |
 | Что пишется в журнал поездок | [include/config/trip_config.h](include/config/trip_config.h) |

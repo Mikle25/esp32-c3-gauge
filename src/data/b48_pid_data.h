@@ -1,4 +1,4 @@
-// Auto-generated from b48_pid_data.csv
+// Сгенерировано из data/pids.csv: правьте CSV и запустите tools/gen_pids.py
 #ifndef B48_PID_DATA_H
 #define B48_PID_DATA_H
 
