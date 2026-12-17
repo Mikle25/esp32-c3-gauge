@@ -117,8 +117,7 @@ ButtonEvent pollButtons(unsigned long now)
 // ---- профиль-кнопка: удержание в меню = выбор ----
 static void selectProfile()
 {
-  currentProfile = menuCursor;
-  currentPage = 0;
+  switchProfile(menuCursor);
   menuActive = false;
   pageChanged = true;
   if (deviceState == STATE_ACTIVE)

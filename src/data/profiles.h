@@ -1,32 +1,25 @@
 #pragma once
 #include <Arduino.h>
 #include "config/obd_config.h"
+#include "gauge_core/settings.h"
 
-// Страница = набор из нескольких PID (до MAX_PIDS_PER_PAGE), показываемых на одном экране
-struct DisplayPage
-{
-    const char *label;
-    uint16_t paramPids[MAX_PIDS_PER_PAGE]; // 0x0000 = пусто
-    // Необязательный порядок показа на экране (опрос его не использует).
-    // oledPids[0] == 0 — брать paramPids. Набор PID должен совпадать с paramPids.
-    uint16_t oledPids[MAX_PIDS_PER_PAGE];
-    // PID, для которых на этой странице НЕ показывать подпись (label).
-    // Единицы измерения и значение остаются. Пусто (нули) — подписи у всех.
-    uint16_t hideLabels[MAX_PIDS_PER_PAGE];
-};
+static_assert(MAX_PIDS_PER_PAGE == gc::PAGE_PIDS, "page size differs between firmware and settings parser");
 
-// Профиль (пресет) = именованный набор страниц
-struct Profile
-{
-    const char *name;
-    DisplayPage *pages;
-    uint8_t pageCount;
-};
+using DisplayPage = gc::Page;
+using Profile = gc::Profile;
 
-extern Profile profiles[];
-extern const uint8_t totalProfiles;
+extern Profile *const profiles;
+extern uint8_t totalProfiles;
 extern volatile uint8_t currentProfile;
 extern volatile uint8_t currentPage;
+
+// Настройки из /settings.json (или заводские), последний профиль и страницы профилей.
+// Вызывать первым: остальные модули читают profiles[].
+void initProfiles();
+// Переключает профиль и открывает страницу, на которой его оставили.
+void switchProfile(uint8_t profile);
+// Пишет профиль и страницы во флеш, когда они не менялись POSITION_SAVE_MS.
+void profilesTick(uint32_t nowMs);
 
 static inline DisplayPage &getCurrentPage()
 {

@@ -1,0 +1,98 @@
+#include <unity.h>
+#include <stdio.h>
+#include <string.h>
+#include "gauge_core/settings.h"
+#include "../../src/data/factory_settings.h"
+
+using namespace gc;
+
+static Settings s;
+
+static bool parse(const char *json) { return parseSettings(json, strlen(json), s); }
+
+// настройки из одной страницы с заданным телом
+static bool parsePage(const char *page)
+{
+    char json[512];
+    snprintf(json, sizeof(json), "{\"schemaVersion\":1,\"revision\":5,\"profiles\":[{\"name\":\"A\",\"pages\":[%s]}]}", page);
+    return parse(json);
+}
+
+void setUp(void) {}
+void tearDown(void) {}
+
+void test_factory_settings_parse_to_current_screens(void)
+{
+    TEST_ASSERT_TRUE(parse(FACTORY_SETTINGS));
+    TEST_ASSERT_EQUAL(2, s.profileCount);
+    TEST_ASSERT_EQUAL_STRING("DAILY", s.profiles[0].name);
+    TEST_ASSERT_EQUAL(4, s.profiles[0].pageCount);
+    TEST_ASSERT_EQUAL(8, s.profiles[1].pageCount);
+
+    const Page &p = s.profiles[0].pages[0];
+    TEST_ASSERT_EQUAL_HEX16(0x4300, p.paramPids[1]); // порядок опроса
+    TEST_ASSERT_EQUAL_HEX16(0x4AB1, p.oledPids[1]);  // порядок на экране
+    TEST_ASSERT_EQUAL_HEX16(0x4AB1, p.hideLabels[0]);
+    TEST_ASSERT_EQUAL_STRING("LEVEL FUEL ", s.profiles[0].pages[3].label);
+    TEST_ASSERT_EQUAL_HEX16(0x0000, s.profiles[0].pages[3].paramPids[1]);
+}
+
+void test_minimal_page(void)
+{
+    TEST_ASSERT_TRUE(parsePage("{\"label\":\"X\",\"pids\":[\"4807\"]}"));
+    TEST_ASSERT_EQUAL(5, s.revision);
+    TEST_ASSERT_EQUAL_HEX16(0x0000, s.profiles[0].pages[0].oledPids[0]);
+}
+
+void test_broken_json(void)
+{
+    TEST_ASSERT_FALSE(parse(""));
+    TEST_ASSERT_FALSE(parse("{\"schemaVersion\":1,\"profiles\":[{"));
+    TEST_ASSERT_EQUAL(0, s.profileCount);
+}
+
+void test_foreign_version(void)
+{
+    TEST_ASSERT_FALSE(parse("{\"schemaVersion\":2,\"revision\":1,\"profiles\":[{\"name\":\"A\",\"pages\":[{\"label\":\"X\",\"pids\":[\"4807\"]}]}]}"));
+}
+
+void test_rejects_bad_content(void)
+{
+    TEST_ASSERT_FALSE(parse("{\"schemaVersion\":1,\"profiles\":[]}"));
+    TEST_ASSERT_FALSE(parsePage(""));                                                        // нет страниц
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[]}"));                           // нет PID
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"\",\"pids\":[\"4807\"]}"));                    // пустая подпись
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"0123456789012345678901234567890123\",\"pids\":[\"4807\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"48\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"0000\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[18439]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"4807\",\"4807\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"1001\",\"1002\",\"1003\",\"1004\",\"1005\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"4807\",\"4300\"],\"show\":[\"4807\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"4807\",\"4300\"],\"show\":[\"4807\",\"5822\"]}"));
+    TEST_ASSERT_FALSE(parsePage("{\"label\":\"X\",\"pids\":[\"4807\"],\"hideLabels\":\"4807\"}"));
+}
+
+// слоты значений на приборе общие с тревогами и журналом: страницы не должны занять все
+void test_rejects_too_many_distinct_pids(void)
+{
+    static char json[4096];
+    size_t n = snprintf(json, sizeof(json), "{\"schemaVersion\":1,\"profiles\":[{\"name\":\"A\",\"pages\":[");
+    for (int pg = 0; pg < 11; pg++) // 44 разных PID
+        n += snprintf(json + n, sizeof(json) - n, "%s{\"label\":\"X\",\"pids\":[\"1%02d0\",\"1%02d1\",\"1%02d2\",\"1%02d3\"]}",
+                      pg ? "," : "", pg, pg, pg, pg);
+    snprintf(json + n, sizeof(json) - n, "]}]}");
+    TEST_ASSERT_FALSE(parse(json));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_factory_settings_parse_to_current_screens);
+    RUN_TEST(test_minimal_page);
+    RUN_TEST(test_broken_json);
+    RUN_TEST(test_foreign_version);
+    RUN_TEST(test_rejects_bad_content);
+    RUN_TEST(test_rejects_too_many_distinct_pids);
+    return UNITY_END();
+}

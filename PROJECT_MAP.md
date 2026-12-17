@@ -10,7 +10,7 @@
 
 | Что | Где |
 |---|---|
-| Страницы и профили на экране | [src/data/profiles.cpp](src/data/profiles.cpp) |
+| Страницы и профили на экране | заводские: [src/data/factory_settings.h](src/data/factory_settings.h); на приборе их заменяет файл `/settings.json` |
 | Добавить PID или поправить формулу | [src/data/b48_pid_data.h](src/data/b48_pid_data.h) (по возрастанию номера PID) |
 | Показывать избыточное давление вместо абсолютного | [src/data/gauge_pids.h](src/data/gauge_pids.h) |
 | Пороги тревог | [src/health/health_rules.cpp](src/health/health_rules.cpp) |
@@ -73,7 +73,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | [obd/obd_types.h](src/obd/obd_types.h) | что хранится по каждому PID |
 | [obd/dtc.cpp](src/obd/dtc.cpp) | чтение ошибок двигателя |
 | [obd/engine_state.cpp](src/obd/engine_state.cpp) | заведён двигатель или заглушен (по оборотам) |
-| [data/](src/data/) | таблица PID, профили и страницы |
+| [data/](src/data/) | таблица PID, заводские настройки; `profiles.cpp` читает `/settings.json` и помнит последний профиль и страницу каждого |
 
 ### Тревоги и журнал — `src/health/`, `src/trip/`
 | Файл | Что делает |
@@ -110,9 +110,10 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `health_engine` | пороги, задержки и гистерезис тревог |
 | `trip_stats` | минимум, максимум, среднее за поездку |
 | `manifest` | читает список версий |
+| `settings` | разбирает и проверяет файл настроек |
 | `smoothing`, `hex`, `data_type` | сглаживание и мелкие преобразования |
 
-## Админка — `admin/` (начата, этап 0)
+## Админка — `admin/` (начата, этап 1 из плана)
 
 `web/` — интерфейс на Next.js, `api/` — сервер на Python. Запуск и Vercel: [admin/README.md](admin/README.md), план: [plan.md](.claude/work/web-admin/plan.md).
 Проверка связи с платы: консольная команда `cloudtest https://адрес`, сертификаты в `src/update/cloud_certs.h`.
@@ -136,6 +137,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `CPU_MHZ` / `CPU_UPDATE_MHZ` | 80 / 160 МГц |
 | `LOOP_IDLE_MS` (пауза в основном цикле) | 2 мс |
 | `BOOT_SERIAL_WAIT_MS` (пауза при старте) | 200 мс |
+| `POSITION_SAVE_MS` (когда запомнить открытую страницу) | 10 с |
 
 ### Связь и опрос
 | Константа | Сейчас | Файл |
@@ -195,7 +197,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `nvs` | 20 КБ | сети Wi-Fi и мелкие настройки |
 | `otadata` | 8 КБ | какая прошивка активна |
 | `app0`, `app1` | по 1,75 МБ | две прошивки: текущая и новая |
-| `spiffs` | 448 КБ | журнал поездок |
+| `spiffs` | 448 КБ | журнал поездок и файл настроек |
 
 Разметку можно менять только прошивкой по USB.
 

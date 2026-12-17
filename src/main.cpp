@@ -165,6 +165,7 @@ void setup()
   WiFi.persistent(false); // сети храним сами (wifi_store), библиотеке писать их во флеш незачем
   WiFi.mode(WIFI_OFF);
 
+  initProfiles(); // до initObdDatabase: тот берёт PID со страниц
   initObdDatabase();
   pollerInit();
   engineStateInit();
@@ -230,6 +231,7 @@ void loop()
   }
 
   healthTick(now);
+  profilesTick(now);
   tripTick(now);
   serialCliPoll();
   confirmFirmware(now);
