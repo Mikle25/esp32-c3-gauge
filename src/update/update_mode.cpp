@@ -14,6 +14,7 @@
 #include "hal/log.h"
 #include "trip/trip_log.h"
 #include "ui/display.h"
+#include "update/cloud_certs.h"
 #include "update/github_certs.h"
 #include "update/wifi_store.h"
 
@@ -207,7 +208,25 @@ static String resolveUrl(String url, String *body)
   return String();
 }
 
-void runWifiTest()
+// Проверка связи с админкой: один GET без редиректов, ответ в консоль
+static void probeCloud(const char *url)
+{
+  WiFiClientSecure client;
+  client.setCACert(CLOUD_ROOT_CAS);
+  HTTPClient http;
+  if (!http.begin(client, url))
+  {
+    Serial.println("cloud: bad url");
+    return;
+  }
+  int code = http.GET();
+  Serial.printf("cloud: %d, heap=%u\n", code, (unsigned)ESP.getFreeHeap());
+  if (code == HTTP_CODE_OK && http.getSize() <= (int)UPDATE_MANIFEST_MAX)
+    Serial.println(http.getString());
+  http.end();
+}
+
+void runWifiTest(const char *cloudUrl)
 {
   setCpuFrequencyMhz(CPU_UPDATE_MHZ);
   tripEnd("wifi test"); // дальше перезагрузка: сбросить буфер журнала
@@ -227,6 +246,11 @@ void runWifiTest()
       continue;
     }
     Serial.println(WiFi.localIP());
+    if (cloudUrl)
+    {
+      probeCloud(cloudUrl);
+      continue;
+    }
     String manifest;
     bool ok = resolveUrl(String(RELEASES_URL) + "/latest/download/manifest.txt", &manifest).length() > 0;
     Serial.printf("manifest: %s\n%s", ok ? "OK" : "FAILED", manifest.c_str());

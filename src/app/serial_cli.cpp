@@ -26,6 +26,7 @@ static void printHelp()
   Serial.println("  rmtrips       delete all finished trips");
   Serial.println("  wifi          list saved networks");
   Serial.println("  wifitest      scan, connect to saved networks, reboot");
+  Serial.println("  cloudtest url GET https url via saved networks, reboot");
   Serial.println("  wifi1 n|pass  save network 1 (wifi2 - network 2) for UPDATE");
 }
 
@@ -99,6 +100,8 @@ static void runCommand(const char *cmd)
     printWifi();
   else if (!strcmp(cmd, "wifitest"))
     runWifiTest();
+  else if (!strncmp(cmd, "cloudtest https://", 18))
+    runWifiTest(cmd + 10);
   else if (!strncmp(cmd, "wifi1 ", 6))
     saveWifi(0, cmd + 6);
   else if (!strncmp(cmd, "wifi2 ", 6))

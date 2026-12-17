@@ -112,6 +112,11 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `manifest` | читает список версий |
 | `smoothing`, `hex`, `data_type` | сглаживание и мелкие преобразования |
 
+## Админка — `admin/` (начата, этап 0)
+
+`web/` — интерфейс на Next.js, `api/` — сервер на Python. Запуск и Vercel: [admin/README.md](admin/README.md), план: [plan.md](.claude/work/web-admin/plan.md).
+Проверка связи с платы: консольная команда `cloudtest https://адрес`, сертификаты в `src/update/cloud_certs.h`.
+
 ## Настройки
 
 Всё в [include/config/](include/config/). После изменения нужна прошивка.
