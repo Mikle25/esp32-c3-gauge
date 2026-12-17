@@ -16,6 +16,20 @@
 
 static Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
+// Передача кадра по I2C занимает ~23 мс и блокирует loop, поэтому шлём только изменившийся кадр.
+static void present()
+{
+    static uint8_t sent[SCREEN_WIDTH * SCREEN_HEIGHT / 8];
+    static unsigned long sentMs = 0;
+    unsigned long now = millis();
+    // раз в секунду шлём и неизменный: экран восстановится после помехи по питанию или I2C
+    if (now - sentMs < OLED_REFRESH_MS && memcmp(sent, display.getBuffer(), sizeof(sent)) == 0)
+        return;
+    memcpy(sent, display.getBuffer(), sizeof(sent));
+    sentMs = now;
+    display.display();
+}
+
 static uint8_t textWidth(const char *str, uint8_t size)
 {
     uint8_t charW = (size == 1) ? 6 : (size == 2) ? 12
@@ -39,7 +53,7 @@ static void drawBootLogo()
     display.setCursor(0, 50);
     display.print("Performance");
 
-    display.display();
+    present();
     delay(2000);
 }
 
@@ -550,7 +564,7 @@ static void drawFrame()
     if (menuActive)
     {
         drawMenu();
-        display.display();
+        present();
         return;
     }
 
@@ -572,7 +586,7 @@ static void drawFrame()
         drawOverlay();
         drawLinkIcon();
         drawAlert();
-        display.display();
+        present();
         return;
     }
 
@@ -608,7 +622,7 @@ static void drawFrame()
 
     drawLinkIcon();
     drawAlert();
-    display.display();
+    present();
 }
 // ============================================================
 //  IDisplay
@@ -634,7 +648,7 @@ void OledDisplay::showMessage(const char *text)
     display.setTextSize(1);
     display.setCursor(0, 20);
     display.print(text);
-    display.display();
+    present();
 }
 
 void OledDisplay::render()
@@ -651,7 +665,7 @@ void OledDisplay::showList(const char *title, const char *const *items, uint8_t 
     display.print(title);
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
     drawRows(items, count, cursor);
-    display.display();
+    present();
 }
 
 void OledDisplay::showProgress(const char *title, uint8_t percent)
@@ -666,5 +680,5 @@ void OledDisplay::showProgress(const char *title, uint8_t percent)
     display.setCursor(52, 50);
     display.print(percent);
     display.print('%');
-    display.display();
+    present();
 }

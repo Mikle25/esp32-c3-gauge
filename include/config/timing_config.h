@@ -13,6 +13,7 @@ constexpr unsigned long MENU_BLINK_MS           = 400;
 // Дисплей
 constexpr unsigned long DISPLAY_FRAME_MS        = 33;
 constexpr unsigned long SCROLL_PERIOD_MS        = 30;
+constexpr unsigned long OLED_REFRESH_MS         = 1000; // повторная отправка неизменного кадра
 
 // BLE
 constexpr int           SCAN_TIME_SECONDS       = 5;     // секунды
