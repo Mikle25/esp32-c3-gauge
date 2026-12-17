@@ -24,7 +24,7 @@ pio run -e oled_release -t upload
 wifi1 MyIPhone|password
 wifi2 HomeWiFi|password
 ```
-На приборе: меню → `UPDATE` → версия (`*` — установленная) → `YES`. Связь с адаптером на это время выключается,
+На приборе: меню → `UPDATE` → сеть из списка (`*` — пароль сохранён; `RESCAN` — искать заново) → версия (`*` — установленная) → `YES`. Связь с адаптером на это время выключается,
 выход из режима — перезагрузкой. Если новая прошивка падает в первые 10 с, загрузчик вернёт прежнюю.
 
 Новая версия: `git tag v1.0.0 && git push origin v1.0.0` — GitHub Actions соберёт релиз с `firmware.bin` и `manifest.txt`.
@@ -85,7 +85,7 @@ pio run -e oled -t upload
 или нехватке места.
 
 ## Serial-консоль (115200)
-`help`, `status`, `stats`, `health`, `trips`, `dump <id>`, `sum <id>`, `rmtrips`, `wifi`, `wifi1 имя|пароль`, `wifi2 …`.
+`help`, `status`, `stats`, `health`, `trips`, `dump <id>`, `sum <id>`, `rmtrips`, `wifi`, `wifitest` (проверка подключения без кнопок), `wifi1 имя|пароль`, `wifi2 …`.
 
 ## Сон
 Прибор засыпает, если двигатель заглушен 15 мин и кнопки не нажимались, либо если адаптера нет 10 мин.

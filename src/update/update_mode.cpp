@@ -4,7 +4,6 @@
 #include <HTTPUpdate.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <WiFiMulti.h>
 #include <esp_ota_ops.h>
 #include <string.h>
 #include "app/input_handler.h"
@@ -71,24 +70,104 @@ static void fail(const char *text)
   ESP.restart();
 }
 
-static bool connectWifi()
+struct Network
 {
-  WiFi.mode(WIFI_STA);
-  WiFiMulti multi;
-  bool any = false;
+  char ssid[33];
+  int8_t rssi;
+  int8_t slot; // слот с сохранённым паролем, -1 — пароля нет
+};
+
+static int8_t savedSlot(const char *name)
+{
   String ssid, pass;
   for (uint8_t i = 0; i < WIFI_SLOTS; i++)
-    if (wifiLoad(i, ssid, pass))
-      any = multi.addAP(ssid.c_str(), pass.c_str()) || any;
-  if (!any)
-    fail("NO WIFI SAVED (USB)");
+    if (wifiLoad(i, ssid, pass) && ssid == name)
+      return i;
+  return -1;
+}
 
-  showDisplayMessage("CONNECTING WIFI...");
+// Видимые сети без повторов: сначала с сохранённым паролем, дальше по силе сигнала
+static uint8_t scanWifi(Network *out, uint8_t max)
+{
+  WiFi.mode(WIFI_STA);
+  int found = WiFi.scanNetworks(); // результат уже отсортирован по сигналу
+  LOGI("WIFI", "scan: %d networks", found);
+  uint8_t n = 0;
+  for (uint8_t pass = 0; pass < 2; pass++)
+    for (int i = 0; i < found && n < max; i++)
+    {
+      String name = WiFi.SSID(i);
+      int8_t slot = savedSlot(name.c_str());
+      if (name.length() == 0 || name.length() >= sizeof(out[0].ssid) || (slot >= 0) != (pass == 0))
+        continue;
+      bool dup = false;
+      for (uint8_t k = 0; k < n; k++)
+        dup = dup || name == out[k].ssid;
+      if (dup)
+        continue;
+      strcpy(out[n].ssid, name.c_str());
+      out[n].rssi = (int8_t)WiFi.RSSI(i);
+      out[n].slot = slot;
+      n++;
+    }
+  WiFi.scanDelete();
+  return n;
+}
+
+static bool connectSaved(uint8_t slot)
+{
+  String ssid, pass;
+  if (!wifiLoad(slot, ssid, pass))
+    return false;
+  WiFi.disconnect();
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  WiFi.setTxPower(UPDATE_WIFI_TX_POWER);
   unsigned long start = millis();
   while (millis() - start < UPDATE_WIFI_WAIT_MS)
-    if (multi.run() == WL_CONNECTED)
+  {
+    if (WiFi.status() == WL_CONNECTED)
       return true;
+    delay(100);
+  }
+  LOGW("WIFI", "no connection, status=%d", (int)WiFi.status());
   return false;
+}
+
+// Список найденных сетей; возвращается после успешного подключения. "*" — пароль сохранён.
+static void pickWifi()
+{
+  static Network nets[UPDATE_MAX_NETWORKS];
+  static char labels[UPDATE_MAX_NETWORKS][21];
+  const char *items[UPDATE_MAX_NETWORKS + 2];
+  for (;;)
+  {
+    showDisplayMessage("SCANNING WIFI...");
+    uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
+    for (uint8_t i = 0; i < n; i++)
+    {
+      snprintf(labels[i], sizeof(labels[i]), "%s%.18s", nets[i].slot >= 0 ? "*" : " ", nets[i].ssid);
+      items[i] = labels[i];
+    }
+    items[n] = "RESCAN";
+    items[n + 1] = "BACK";
+
+    int pick = choose("SELECT WIFI", items, n + 2);
+    if (pick < 0 || pick == n + 1)
+      ESP.restart();
+    if (pick == n)
+      continue;
+    if (nets[pick].slot < 0)
+    {
+      showDisplayMessage("NO PASSWORD (USB)");
+      delay(2000);
+      continue;
+    }
+    showDisplayMessage("CONNECTING WIFI...");
+    if (connectSaved((uint8_t)nets[pick].slot))
+      return;
+    showDisplayMessage("WIFI FAILED");
+    delay(2000);
+  }
 }
 
 // Редиректы GitHub ведут на другой сервер, а HTTPClient из Arduino core 2.x может переиспользовать
@@ -126,6 +205,33 @@ static String resolveUrl(String url, String *body)
     return url;
   }
   return String();
+}
+
+void runWifiTest()
+{
+  bleRelease();
+  static Network nets[UPDATE_MAX_NETWORKS];
+  uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
+  for (uint8_t i = 0; i < n; i++)
+    Serial.printf("%c %-32s %d dBm\n", nets[i].slot >= 0 ? '*' : ' ', nets[i].ssid, nets[i].rssi);
+  for (uint8_t i = 0; i < n; i++)
+  {
+    if (nets[i].slot < 0)
+      continue;
+    Serial.printf("connecting to %s... ", nets[i].ssid);
+    if (!connectSaved((uint8_t)nets[i].slot))
+    {
+      Serial.println("FAILED");
+      continue;
+    }
+    Serial.println(WiFi.localIP());
+    String manifest;
+    bool ok = resolveUrl(String(RELEASES_URL) + "/latest/download/manifest.txt", &manifest).length() > 0;
+    Serial.printf("manifest: %s\n%s", ok ? "OK" : "FAILED", manifest.c_str());
+  }
+  Serial.println("wifi test done, rebooting");
+  delay(500);
+  ESP.restart();
 }
 
 static void install(const char *version)
@@ -166,8 +272,7 @@ void runUpdateMode()
   tripEnd("update");
   bleRelease(); // TLS нужна память BLE
 
-  if (!connectWifi())
-    fail("WIFI FAILED");
+  pickWifi();
 
   showDisplayMessage("LOADING VERSIONS...");
   String manifest;

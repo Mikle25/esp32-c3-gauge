@@ -33,4 +33,9 @@ void wifiSeed()
   if (!wifiLoad(0, ssid, pass)) // сохранённое через консоль не перетираем
     wifiSave(0, WIFI1_SSID, WIFI1_PASS);
 #endif
+#ifdef WIFI2_SSID
+  String ssid2, pass2;
+  if (!wifiLoad(1, ssid2, pass2))
+    wifiSave(1, WIFI2_SSID, WIFI2_PASS);
+#endif
 }

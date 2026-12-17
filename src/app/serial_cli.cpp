@@ -8,6 +8,7 @@
 #include "obd/engine_state.h"
 #include "obd/obd_poller.h"
 #include "trip/trip_log.h"
+#include "update/update_mode.h"
 #include "update/wifi_store.h"
 
 static char lineBuf[112]; // "wifi1 " + имя сети (32) + "|" + пароль (63)
@@ -24,6 +25,7 @@ static void printHelp()
   Serial.println("  sum <id>      print trip summary (JSON)");
   Serial.println("  rmtrips       delete all finished trips");
   Serial.println("  wifi          list saved networks");
+  Serial.println("  wifitest      scan, connect to saved networks, reboot");
   Serial.println("  wifi1 n|pass  save network 1 (wifi2 - network 2) for UPDATE");
 }
 
@@ -95,6 +97,8 @@ static void runCommand(const char *cmd)
   }
   else if (!strcmp(cmd, "wifi"))
     printWifi();
+  else if (!strcmp(cmd, "wifitest"))
+    runWifiTest();
   else if (!strncmp(cmd, "wifi1 ", 6))
     saveWifi(0, cmd + 6);
   else if (!strncmp(cmd, "wifi2 ", 6))
