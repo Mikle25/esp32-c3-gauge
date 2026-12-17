@@ -35,6 +35,12 @@ constexpr unsigned long DTC_SCAN_TIMEOUT_MS     = 2000;
 constexpr unsigned long ENGINE_OFF_SLEEP_MS = 15UL * 60UL * 1000UL; // связь есть, обороты ~0 столько времени и без кнопок
 constexpr unsigned long NO_LINK_SLEEP_MS    = 10UL * 60UL * 1000UL; // нет связи с адаптером столько времени и без кнопок
 
+// Процессор
+constexpr uint32_t      CPU_MHZ                 = 80;    // хватает для BLE и экрана
+constexpr uint32_t      CPU_UPDATE_MHZ          = 160;   // обновление: TLS и загрузка
+constexpr unsigned long LOOP_IDLE_MS            = 2;     // пауза в конце loop()
+constexpr unsigned long BOOT_SERIAL_WAIT_MS     = 200;   // чтобы USB-консоль успела подняться
+
 // Обновление
 constexpr unsigned long FIRMWARE_CONFIRM_MS     = 10000; // проработала столько — считаем исправной
 

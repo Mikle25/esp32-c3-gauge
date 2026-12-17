@@ -24,7 +24,7 @@ static uint32_t offSinceMs = 0, lostSinceMs = 0; // 0 — не отсчитыв�
 static uint32_t sampleCount = 0;
 
 static gc::TripPidStat pidStats[TRIP_PID_COUNT];
-static char csvBuf[768];
+static char csvBuf[4096]; // вмещает все строки за TRIP_FLUSH_MS
 static size_t csvLen = 0;
 static char jsonBuf[2048];
 
@@ -299,7 +299,10 @@ void tripTick(uint32_t nowMs)
   if (linkOk)
     lostSinceMs = 0;
   else if (lostSinceMs == 0)
+  {
     lostSinceMs = nowMs;
+    flushCsv(); // ЭБУ замолчал — возможно, выключили зажигание
+  }
   else if (nowMs - lostSinceMs >= TRIP_END_AFTER_MS)
   {
     tripEnd("link lost");
@@ -309,7 +312,10 @@ void tripTick(uint32_t nowMs)
   if (linkOk && es == ENGINE_OFF)
   {
     if (offSinceMs == 0)
+    {
       offSinceMs = nowMs;
+      flushCsv(); // заглушили двигатель — питание могут снять в любой момент
+    }
     else if (nowMs - offSinceMs >= TRIP_END_AFTER_MS)
     {
       tripEnd("engine off");

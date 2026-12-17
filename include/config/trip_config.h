@@ -32,7 +32,7 @@ constexpr size_t TRIP_PID_COUNT = sizeof(TRIP_PIDS) / sizeof(TRIP_PIDS[0]);
 
 constexpr unsigned long TRIP_STAT_MS          = 1000;               // период накопления min/max/avg
 constexpr unsigned long TRIP_SAMPLE_MS        = 10UL * 1000UL;      // период строк CSV
-constexpr unsigned long TRIP_FLUSH_MS         = 60UL * 1000UL;      // как часто сбрасывать буфер CSV во флеш
+constexpr unsigned long TRIP_FLUSH_MS         = 5UL * 60UL * 1000UL;     // как часто сбрасывать буфер CSV во флеш
 constexpr unsigned long TRIP_SUMMARY_MS       = 5UL * 60UL * 1000UL; // как часто переписывать сводку (защита от обесточивания)
 constexpr unsigned long TRIP_END_AFTER_MS     = 2UL * 60UL * 1000UL; // двигатель заглушен / связи нет столько — поездка закончена
 constexpr uint32_t      TRIP_MIN_KEEP_S       = 60;                 // более короткие поездки удаляются

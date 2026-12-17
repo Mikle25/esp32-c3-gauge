@@ -155,12 +155,14 @@ static void confirmFirmware(unsigned long now)
 
 void setup()
 {
-  delay(1500);
+  setCpuFrequencyMhz(CPU_MHZ);
   Serial.begin(115200);
+  delay(BOOT_SERIAL_WAIT_MS);
   LOGI("BOOT", "Gauge BMW, build %s %s, log level %d", __DATE__, __TIME__, LOG_LEVEL);
   LOGI("BOOT", "heap=%u, reset reason=%d", (unsigned)ESP.getFreeHeap(), (int)esp_reset_reason());
   pinMode(LED_PIN, OUTPUT);
   ledOff();
+  WiFi.persistent(false); // сети храним сами (wifi_store), библиотеке писать их во флеш незачем
   WiFi.mode(WIFI_OFF);
 
   initObdDatabase();
@@ -231,4 +233,5 @@ void loop()
   tripTick(now);
   serialCliPoll();
   confirmFirmware(now);
+  delay(LOOP_IDLE_MS); // даём процессору спать, а не крутиться вхолостую
 }

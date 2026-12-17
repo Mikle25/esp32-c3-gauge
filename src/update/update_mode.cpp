@@ -209,6 +209,8 @@ static String resolveUrl(String url, String *body)
 
 void runWifiTest()
 {
+  setCpuFrequencyMhz(CPU_UPDATE_MHZ);
+  tripEnd("wifi test"); // дальше перезагрузка: сбросить буфер журнала
   bleRelease();
   static Network nets[UPDATE_MAX_NETWORKS];
   uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
@@ -270,6 +272,7 @@ void runUpdateMode()
   // Пока новая прошивка не подтверждена, записать следующую нельзя; раз меню работает — подтверждаем
   esp_ota_mark_app_valid_cancel_rollback();
   tripEnd("update");
+  setCpuFrequencyMhz(CPU_UPDATE_MHZ); // выход из режима — всегда перезагрузка
   bleRelease(); // TLS нужна память BLE
 
   pickWifi();
