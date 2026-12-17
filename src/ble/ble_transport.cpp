@@ -8,10 +8,10 @@
 volatile bool doConnect = false;
 volatile bool connected = false;
 
-static BLEAdvertisedDevice *myDevice = nullptr;
-static BLERemoteCharacteristic *pRemoteCharacteristic = nullptr; // notify (RX)
-static BLERemoteCharacteristic *pWriteCharacteristic = nullptr;  // write (TX)
-static BLEClient *pClient = nullptr;
+static NimBLEAddress myDevice; // адрес найденного адаптера
+static NimBLERemoteCharacteristic *pRemoteCharacteristic = nullptr; // notify (RX)
+static NimBLERemoteCharacteristic *pWriteCharacteristic = nullptr;  // write (TX)
+static NimBLEClient *pClient = nullptr;
 
 static BleLineHandler lineHandler = nullptr;
 void bleSetLineHandler(BleLineHandler handler) { lineHandler = handler; }
@@ -129,7 +129,7 @@ bool bleResponseReady() { return responseReady; }
 const char *bleResponseLog() { return responseLog; }
 
 // Колбэк BLE-задачи: только копирование байтов
-static void notifyCallback(BLERemoteCharacteristic *, uint8_t *pData, size_t length, bool)
+static void notifyCallback(NimBLERemoteCharacteristic *, uint8_t *pData, size_t length, bool)
 {
     rxPush(pData, length);
 }
@@ -153,31 +153,30 @@ bool bleSendLine(const char *cmd)
     lastTxMs = millis();
     LOGI("TX", "'%s'", cmd);
     bool withResponse = !pWriteCharacteristic->canWriteNoResponse();
-    pWriteCharacteristic->writeValue((uint8_t *)payload, (size_t)n, withResponse);
+    pWriteCharacteristic->writeValue((const uint8_t *)payload, (size_t)n, withResponse);
     return true;
 }
 
 // ============================================================
 //  Колбэки BLE (выполняются в BLE-задаче: только флаги!)
 // ============================================================
-class ClientCallback : public BLEClientCallbacks
+class ClientCallback : public NimBLEClientCallbacks
 {
-    void onConnect(BLEClient *) {}
-    void onDisconnect(BLEClient *)
+    void onDisconnect(NimBLEClient *, int reason) override
     {
         connected = false;
         doConnect = false;
-        LOGI("BLE", "device disconnected");
+        LOGI("BLE", "device disconnected, reason=%d", reason);
     }
 };
 static ClientCallback clientCallback;
 
-static bool isObdAdapter(BLEAdvertisedDevice &adv)
+static bool isObdAdapter(const NimBLEAdvertisedDevice &adv)
 {
     if (adv.haveServiceUUID())
     {
         for (const char *u : BLE_KNOWN_ADV_UUIDS)
-            if (adv.isAdvertisingService(BLEUUID(u)))
+            if (adv.isAdvertisingService(NimBLEUUID(u)))
                 return true;
     }
     if (adv.haveName())
@@ -191,70 +190,70 @@ static bool isObdAdapter(BLEAdvertisedDevice &adv)
     return false;
 }
 
-class AdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks
+static bool scanActive = false;
+static volatile bool scanComplete = false;
+
+class ScanCallbacks : public NimBLEScanCallbacks
 {
-    void onResult(BLEAdvertisedDevice adv)
+    void onResult(const NimBLEAdvertisedDevice *adv) override
     {
         if (doConnect)
             return; // уже нашли
-        if (isObdAdapter(adv))
+        if (isObdAdapter(*adv))
         {
-            BLEDevice::getScan()->stop();
-            if (myDevice != nullptr)
-                delete myDevice;
-            myDevice = new BLEAdvertisedDevice(adv);
+            myDevice = adv->getAddress();
             doConnect = true; // флаг ставим последним
-            LOGI("BLE_SCAN", "OBD adapter found: %s, RSSI=%d", adv.getName().c_str(), adv.getRSSI());
+            LOGI("BLE_SCAN", "OBD adapter found: %s, RSSI=%d", adv->getName().c_str(), adv->getRSSI());
+            NimBLEDevice::getScan()->stop();
         }
     }
+    void onScanEnd(const NimBLEScanResults &, int) override { scanComplete = true; }
 };
+static ScanCallbacks scanCallbacks;
 
 // ============================================================
 //  Сканирование
 // ============================================================
 void initBLEScanner()
 {
-    BLEDevice::init("");
-    BLEDevice::setPower(ESP_PWR_LVL_N3);
-    BLEScan *pBLEScan = BLEDevice::getScan();
-    pBLEScan->setAdvertisedDeviceCallbacks(new AdvertisedDeviceCallbacks());
+    NimBLEDevice::init("");
+    NimBLEDevice::setPower(-3);
+    NimBLEScan *pBLEScan = NimBLEDevice::getScan();
+    pBLEScan->setScanCallbacks(&scanCallbacks);
     pBLEScan->setInterval(1349);
     pBLEScan->setWindow(449);
     pBLEScan->setActiveScan(true);
+    pBLEScan->setMaxResults(0); // список не копим, хватает колбэка
 }
 
 static unsigned long scanStartTime = 0;
-static bool scanActive = false;
-static volatile bool scanComplete = false;
 
-static void onScanComplete(BLEScanResults) { scanComplete = true; }
+static void deleteClient()
+{
+    if (pClient != nullptr)
+    {
+        NimBLEDevice::deleteClient(pClient);
+        pClient = nullptr;
+    }
+    pRemoteCharacteristic = nullptr;
+    pWriteCharacteristic = nullptr;
+}
 
 void restartScan()
 {
     if (scanActive)
     {
-        BLEDevice::getScan()->stop();
+        NimBLEDevice::getScan()->stop();
         scanActive = false;
     }
-    if (myDevice != nullptr)
-    {
-        delete myDevice;
-        myDevice = nullptr;
-    }
-    if (pClient != nullptr)
-    {
-        delete pClient;
-        pClient = nullptr;
-    }
-    pRemoteCharacteristic = nullptr;
-    pWriteCharacteristic = nullptr;
+    deleteClient();
     connected = false;
     doConnect = false;
     rxClear();
     assembler.reset();
 
     scanComplete = false;
-    BLEDevice::getScan()->start(SCAN_TIME_SECONDS, onScanComplete, false);
+    NimBLEDevice::getScan()->start(SCAN_TIME_SECONDS * 1000UL);
     scanStartTime = millis();
     scanActive = true;
     LOGI("BLE", "scanning...");
@@ -271,7 +270,7 @@ bool isScanComplete()
     }
     if (millis() - scanStartTime >= (SCAN_TIME_SECONDS * 1000UL))
     {
-        BLEDevice::getScan()->stop();
+        NimBLEDevice::getScan()->stop();
         scanActive = false;
         scanComplete = true;
         return true;
@@ -298,18 +297,16 @@ bool startBLEConnect()
 
 static bool doSingleConnect()
 {
-    if (pClient != nullptr)
-    {
-        pClient->disconnect();
-        delete pClient;
-        pClient = nullptr;
-    }
-    pRemoteCharacteristic = nullptr;
-    pWriteCharacteristic = nullptr;
+    deleteClient();
 
     LOGI("CONNECT", "Creating BLE client...");
-    pClient = BLEDevice::createClient();
-    pClient->setClientCallbacks(&clientCallback);
+    pClient = NimBLEDevice::createClient();
+    if (pClient == nullptr)
+    {
+        LOGE("CONNECT", "FAILED: no free client");
+        return false;
+    }
+    pClient->setClientCallbacks(&clientCallback, false);
 
     if (!pClient->connect(myDevice))
     {
@@ -318,41 +315,29 @@ static bool doSingleConnect()
     }
     LOGI("CONNECT", "Connected! Getting service...");
 
-    pWriteCharacteristic = nullptr;
-    pRemoteCharacteristic = nullptr;
-
     // Динамическое определение: ищем характеристики notify + write в любом сервисе
     {
         LOGI("CONNECT", "Discovering characteristics...");
-        BLERemoteCharacteristic *notifyC = nullptr, *writeC = nullptr, *bothC = nullptr;
-        auto *services = pClient->getServices();
-        if (services != nullptr)
+        NimBLERemoteCharacteristic *notifyC = nullptr, *writeC = nullptr, *bothC = nullptr;
+        for (NimBLERemoteService *sv : pClient->getServices(true))
         {
-            for (auto &sv : *services)
+            const NimBLEUUID &id = sv->getUUID();
+            // пропускаем стандартные GAP/GATT/DeviceInfo
+            if (id == NimBLEUUID((uint16_t)0x1800) || id == NimBLEUUID((uint16_t)0x1801) || id == NimBLEUUID((uint16_t)0x180A))
+                continue;
+            for (NimBLERemoteCharacteristic *c : sv->getCharacteristics(true))
             {
-                String id = String(sv.first.c_str());
-                id.toLowerCase();
-                // пропускаем стандартные GAP/GATT/DeviceInfo
-                if (id.startsWith("00001800") || id.startsWith("00001801") || id.startsWith("0000180a"))
-                    continue;
-                auto *chars = sv.second->getCharacteristics();
-                if (chars == nullptr)
-                    continue;
-                for (auto &ch : *chars)
-                {
-                    BLERemoteCharacteristic *c = ch.second;
-                    bool w = c->canWrite() || c->canWriteNoResponse();
-                    bool n = c->canNotify();
-                    if (w && n && bothC == nullptr)
-                        bothC = c;
-                    else if (n && notifyC == nullptr)
-                        notifyC = c;
-                    else if (w && writeC == nullptr)
-                        writeC = c;
-                }
-                if (bothC || (notifyC && writeC))
-                    break; // нашли в этом сервисе
+                bool w = c->canWrite() || c->canWriteNoResponse();
+                bool n = c->canNotify();
+                if (w && n && bothC == nullptr)
+                    bothC = c;
+                else if (n && notifyC == nullptr)
+                    notifyC = c;
+                else if (w && writeC == nullptr)
+                    writeC = c;
             }
+            if (bothC || (notifyC && writeC))
+                break; // нашли в этом сервисе
         }
         if (bothC)
             pRemoteCharacteristic = pWriteCharacteristic = bothC;
@@ -375,8 +360,10 @@ static bool doSingleConnect()
 
     if (pRemoteCharacteristic->canNotify())
     {
-        pRemoteCharacteristic->registerForNotify(notifyCallback);
-        LOGI("CONNECT", "Notify registered OK");
+        if (pRemoteCharacteristic->subscribe(true, notifyCallback))
+            LOGI("CONNECT", "Notify registered OK");
+        else
+            LOGW("CONNECT", "WARNING: subscribe failed");
     }
     else
     {
@@ -438,10 +425,18 @@ void bleShutdown()
 {
     if (scanActive)
     {
-        BLEDevice::getScan()->stop();
+        NimBLEDevice::getScan()->stop();
         scanActive = false;
     }
     doConnect = false;
     connectInProgress = false;
     bleDisconnect();
+}
+
+void bleRelease()
+{
+    bleShutdown();
+    NimBLEDevice::deinit(true);
+    pClient = nullptr;
+    pRemoteCharacteristic = pWriteCharacteristic = nullptr;
 }

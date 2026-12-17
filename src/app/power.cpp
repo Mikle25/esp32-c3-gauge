@@ -16,7 +16,7 @@ void goToSleep()
   ledOff();
   delay(2000);
 
-  gpio_wakeup_enable((gpio_num_t)TOUCH_BUTTON_PIN, GPIO_INTR_HIGH_LEVEL);
+  gpio_wakeup_enable((gpio_num_t)PAGE_BUTTON_PIN, GPIO_INTR_HIGH_LEVEL);
   esp_sleep_enable_gpio_wakeup();
   esp_light_sleep_start();
   esp_restart();

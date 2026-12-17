@@ -1,11 +1,8 @@
 #include "ui/oled/oled_display.h"
-#include "config/display_config.h"
-
-#if defined(DISPLAY_OLED)
-
 #include "ui/oled/icons.h"
 #include "ui/menu_state.h"
 #include "ui/ui_common.h"
+#include "health/health_monitor.h"
 #include "config/hardware_config.h"
 #include "config/timing_config.h"
 #include "data/profiles.h"
@@ -315,6 +312,24 @@ static void drawLayout4(DisplayPage &page)
     }
 }
 
+// Прокручиваемый список под заголовком: 4 строки, мигающий курсор
+static void drawRows(const char *const *items, uint8_t count, uint8_t cursor)
+{
+    const uint8_t rows = 4, lineH = 12, y0 = 14;
+    uint8_t first = (cursor >= rows) ? cursor - rows + 1 : 0;
+    for (uint8_t i = 0; i < rows && first + i < count; i++)
+    {
+        uint8_t idx = first + i, y = y0 + i * lineH;
+        if (idx == cursor && blinkPhaseOn())
+        {
+            display.setCursor(0, y);
+            display.print(">");
+        }
+        display.setCursor(10, y);
+        display.print(items[idx]);
+    }
+}
+
 static void drawMenuMain()
 {
     display.setTextSize(1);
@@ -322,26 +337,7 @@ static void drawMenuMain()
     display.print("MENU");
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 
-    const uint8_t lineH = 12;
-    const uint8_t y0 = 14;
-
-    for (uint8_t i = 0; i < MAIN_MENU_COUNT; i++)
-    {
-        uint8_t y = y0 + i * lineH;
-
-        if (i == menuCursor)
-        {
-            bool on = blinkPhaseOn();
-            if (on)
-            {
-                display.setCursor(0, y);
-                display.print(">");
-            }
-        }
-
-        display.setCursor(10, y);
-        display.print(mainMenuItems[i]);
-    }
+    drawRows(mainMenuItems, MAIN_MENU_COUNT, menuCursor);
 }
 
 static void drawMenuProfiles()
@@ -646,4 +642,29 @@ void OledDisplay::render()
     drawFrame();
 }
 
-#endif // DISPLAY_OLED
+void OledDisplay::showList(const char *title, const char *const *items, uint8_t count, uint8_t cursor)
+{
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print(title);
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+    drawRows(items, count, cursor);
+    display.display();
+}
+
+void OledDisplay::showProgress(const char *title, uint8_t percent)
+{
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(0, 8);
+    display.print(title);
+    display.drawRect(10, 30, 108, 12, SSD1306_WHITE);
+    display.fillRect(14, 32, percent, 8, SSD1306_WHITE);
+    display.setCursor(52, 50);
+    display.print(percent);
+    display.print('%');
+    display.display();
+}

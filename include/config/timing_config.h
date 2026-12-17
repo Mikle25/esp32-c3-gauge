@@ -7,6 +7,7 @@
 constexpr unsigned long LED_BLINK_INTERVAL      = 250;
 constexpr unsigned long DEBOUNCE_DELAY_MS       = 200;
 constexpr unsigned long PROFILE_LONG_PRESS_MS   = 1000;
+constexpr unsigned long BUTTON_RELEASE_MS       = 30;   // сколько кнопка должна быть отпущена
 constexpr unsigned long MENU_BLINK_MS           = 400;
 
 // Дисплей
@@ -32,6 +33,9 @@ constexpr unsigned long DTC_SCAN_TIMEOUT_MS     = 2000;
 // Теперь сон зависит от состояния связи и двигателя, а не от кнопок.
 constexpr unsigned long ENGINE_OFF_SLEEP_MS = 15UL * 60UL * 1000UL; // связь есть, обороты ~0 столько времени и без кнопок
 constexpr unsigned long NO_LINK_SLEEP_MS    = 10UL * 60UL * 1000UL; // нет связи с адаптером столько времени и без кнопок
+
+// Обновление
+constexpr unsigned long FIRMWARE_CONFIRM_MS     = 10000; // проработала столько — считаем исправной
 
 // Монитор здоровья
 constexpr unsigned long HEALTH_TICK_MS          = 250;

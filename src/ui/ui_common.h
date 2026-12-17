@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include "obd/obd_types.h"
 
-// Общие для всех дисплеев функции представления данных.
+// Функции представления данных.
 
 // Значение параметра строкой ("---" если данных нет; для gauge-PID — с вычтенной атмосферой)
 void formatValue(char *buf, size_t sz, const OBDParameter *param);
@@ -18,7 +18,7 @@ bool blinkPhaseOn();
 uint16_t dtcShortCode(uint8_t idx);
 char dtcStatusChar(uint8_t idx);
 
-// ---- тревоги монитора здоровья (общая логика для обоих дисплеев) ----
+// ---- тревоги монитора здоровья ----
 struct AlertView
 {
     bool banner;     // показывать баннер с названием (первые секунды после новой тревоги)

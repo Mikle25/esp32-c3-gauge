@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include "ui/icon_map.h"
 
-// АВТОГЕНЕРАЦИЯ: tools/gen_oled_icons.py (формы — из src/ui/tft/tft_icons.cpp). Не править руками.
+// АВТОГЕНЕРАЦИЯ: tools/gen_oled_icons.py. Не править руками.
 // Индекс = IconType. Формат Adafruit drawBitmap: строки по байтам, старший бит слева.
 
 static const unsigned char ICON8[ICON_COUNT][8] PROGMEM = {

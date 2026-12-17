@@ -36,5 +36,5 @@ constexpr unsigned long TRIP_FLUSH_MS         = 60UL * 1000UL;      // как ч
 constexpr unsigned long TRIP_SUMMARY_MS       = 5UL * 60UL * 1000UL; // как часто переписывать сводку (защита от обесточивания)
 constexpr unsigned long TRIP_END_AFTER_MS     = 2UL * 60UL * 1000UL; // двигатель заглушен / связи нет столько — поездка закончена
 constexpr uint32_t      TRIP_MIN_KEEP_S       = 60;                 // более короткие поездки удаляются
-constexpr uint32_t      TRIP_MAX_BYTES        = 600UL * 1024UL;     // общий лимит журнала; старые поездки удаляются первыми
+constexpr uint32_t      TRIP_MAX_BYTES        = 384UL * 1024UL;     // общий лимит журнала; старые поездки удаляются первыми
 constexpr uint32_t      TRIP_MIN_FREE_BYTES   = 64UL * 1024UL;      // минимум свободного места на разделе

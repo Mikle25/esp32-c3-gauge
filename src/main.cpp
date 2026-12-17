@@ -1,6 +1,7 @@
 #include "hal/log.h"
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_ota_ops.h>
 #include "app/device_state.h"
 #include "app/input_handler.h"
 #include "app/power.h"
@@ -20,6 +21,7 @@
 #include "trip/trip_log.h"
 #include "ui/display.h"
 #include "ui/menu_state.h"
+#include "update/wifi_store.h"
 
 DeviceState deviceState = STATE_SCANNING;
 static unsigned long stateEnterTime = 0;
@@ -137,6 +139,20 @@ static void runStateMachine(unsigned long now)
   }
 }
 
+// Откат: новая прошивка подтверждается, только проработав это время без падений.
+// Иначе после перезагрузки загрузчик вернёт предыдущую.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static void confirmFirmware(unsigned long now)
+{
+  static bool confirmed = false;
+  if (!confirmed && now >= FIRMWARE_CONFIRM_MS)
+  {
+    confirmed = true;
+    esp_ota_mark_app_valid_cancel_rollback(); // для прошитой по USB ничего не меняет
+  }
+}
+
 void setup()
 {
   delay(1500);
@@ -153,6 +169,7 @@ void setup()
   healthInit();
   tripInit();
   serialCliInit();
+  wifiSeed();
   initDisplay();
   showBootLogo();
   initInput();
@@ -213,4 +230,5 @@ void loop()
   healthTick(now);
   tripTick(now);
   serialCliPoll();
+  confirmFirmware(now);
 }

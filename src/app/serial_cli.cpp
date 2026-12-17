@@ -8,8 +8,9 @@
 #include "obd/engine_state.h"
 #include "obd/obd_poller.h"
 #include "trip/trip_log.h"
+#include "update/wifi_store.h"
 
-static char lineBuf[48];
+static char lineBuf[112]; // "wifi1 " + имя сети (32) + "|" + пароль (63)
 static size_t lineLen = 0;
 
 static void printHelp()
@@ -22,6 +23,8 @@ static void printHelp()
   Serial.println("  dump <id>     print trip samples (CSV)");
   Serial.println("  sum <id>      print trip summary (JSON)");
   Serial.println("  rmtrips       delete all finished trips");
+  Serial.println("  wifi          list saved networks");
+  Serial.println("  wifi1 n|pass  save network 1 (wifi2 - network 2) for UPDATE");
 }
 
 static const char *stateText()
@@ -35,6 +38,28 @@ static const char *stateText()
   case STATE_WAIT_RESCAN: return "WAIT_RESCAN";
   }
   return "?";
+}
+
+static void printWifi()
+{
+  String ssid, pass;
+  for (uint8_t i = 0; i < WIFI_SLOTS; i++) // пароли не печатаем
+    Serial.printf("wifi%u: %s\n", i + 1, wifiLoad(i, ssid, pass) ? ssid.c_str() : "(empty)");
+}
+
+// "<имя>|<пароль>": имя может содержать пробелы
+static void saveWifi(uint8_t slot, const char *arg)
+{
+  const char *sep = strchr(arg, '|');
+  char ssid[33];
+  if (!sep || sep == arg || (size_t)(sep - arg) >= sizeof(ssid))
+  {
+    Serial.println("usage: wifi1 name|password");
+    return;
+  }
+  memcpy(ssid, arg, sep - arg);
+  ssid[sep - arg] = '\0';
+  Serial.println(wifiSave(slot, ssid, sep + 1) ? "saved" : "save failed");
 }
 
 static void runCommand(const char *cmd)
@@ -68,6 +93,12 @@ static void runCommand(const char *cmd)
     if (!tripPrintFile(Serial, (uint32_t)id, true))
       Serial.println("no such trip");
   }
+  else if (!strcmp(cmd, "wifi"))
+    printWifi();
+  else if (!strncmp(cmd, "wifi1 ", 6))
+    saveWifi(0, cmd + 6);
+  else if (!strncmp(cmd, "wifi2 ", 6))
+    saveWifi(1, cmd + 6);
   else if (!strcmp(cmd, "rmtrips"))
     tripEraseAll(Serial);
   else

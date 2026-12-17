@@ -136,8 +136,6 @@ void initObdDatabase()
         if (page.oledPids[k])
           trackParam(page.oledPids[k]);
       }
-      if (page.scalePid)
-        trackParam(page.scalePid);
     }
 
   trackParam(AMBIENT_PID);

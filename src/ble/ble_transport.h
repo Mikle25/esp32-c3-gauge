@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-#include "BLEDevice.h"
+#include <NimBLEDevice.h>
 
 // BLE-транспорт для адаптера vLinker: сканирование, подключение, обмен строками.
 //
@@ -20,6 +20,7 @@ bool processConnectAttempts(); // true пока попытки продолжа�
 bool getConnectResult();
 void bleDisconnect();
 void bleShutdown(); // остановить скан и связь (перед сном)
+void bleRelease();  // выключить BLE совсем и отдать память (назад только перезагрузкой)
 
 extern volatile bool doConnect;
 extern volatile bool connected;
