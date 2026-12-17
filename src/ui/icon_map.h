@@ -1,9 +1,8 @@
 #pragma once
 #include <stdint.h>
 
-// Общие для OLED и TFT: список иконок и соответствие PID -> иконка.
-// TFT рисует их векторами (ui/tft/tft_icons.cpp), OLED — битмапами (ui/oled/icons_bitmap.h,
-// генерируется tools/gen_oled_icons.py из тех же форм).
+// Список иконок и соответствие PID -> иконка. Битмапы — ui/oled/icons_bitmap.h
+// (генерируется tools/gen_oled_icons.py).
 
 enum IconType : uint8_t
 {

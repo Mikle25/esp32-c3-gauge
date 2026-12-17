@@ -6,50 +6,116 @@
 #include "config/timing_config.h"
 #include "data/profiles.h"
 #include "obd/dtc.h"
+#include "health/health_monitor.h"
 #include "obd/obd_poller.h"
 #include "ui/display.h"
 #include "ui/menu_state.h"
+#include "update/update_mode.h"
 
 volatile bool pageChanged = false;
 unsigned long lastUserActivityTime = 0;
-unsigned long lastPidPollTime = 0;
 
 static volatile bool pageButtonPressed = false;
 static unsigned long lastPageDebounceMs = 0;
+static unsigned long pageReleasedSinceMs = 0;
+static bool pageArmed = true; // следующее нажатие примем только после устойчивого отпускания
 
-static unsigned long lastProfileDebounceMs = 0;
-static bool profileBtnDown = false;
-static unsigned long profileBtnDownMs = 0;
-static bool profileLongFired = false;
+static unsigned long lastMenuDebounceMs = 0;
+static bool menuBtnDown = false;
+static unsigned long menuBtnDownMs = 0;
+static bool menuLongFired = false;
+static unsigned long menuReleasedSinceMs = 0;
 
 static void IRAM_ATTR onPageButton() { pageButtonPressed = true; }
 
 void initInput()
 {
-  pinMode(TOUCH_BUTTON_PIN, INPUT_PULLDOWN);
-  attachInterrupt(digitalPinToInterrupt(TOUCH_BUTTON_PIN), onPageButton, RISING);
-  pinMode(PROFILE_BUTTON_PIN, INPUT_PULLUP);
+  pinMode(PAGE_BUTTON_PIN, INPUT_PULLDOWN); // активный уровень HIGH: сенсор или микрик на 3V3
+  attachInterrupt(digitalPinToInterrupt(PAGE_BUTTON_PIN), onPageButton, RISING);
+  pinMode(MENU_BUTTON_PIN, INPUT_PULLUP);
   lastUserActivityTime = millis();
 }
 
-// ---- страницы: переключение страниц (в меню игнорируется) ----
-static void handlePageButton(unsigned long now)
+// Нажатие ловится прерыванием (не теряется, пока loop занят подключением).
+// Микрик дребезжит и при отпускании, поэтому перевзводимся только после паузы в LOW.
+static bool pollPageButton(unsigned long now)
 {
-  if (!pageButtonPressed)
-    return;
+  bool pressed = pageButtonPressed;
   pageButtonPressed = false;
 
-  if (menuActive || now - lastPageDebounceMs <= DEBOUNCE_DELAY_MS)
-    return;
+  if (pressed && pageArmed && now - lastPageDebounceMs > DEBOUNCE_DELAY_MS)
+  {
+    pageArmed = false;
+    pageReleasedSinceMs = 0;
+    lastPageDebounceMs = now;
+    return true;
+  }
 
-  lastPageDebounceMs = now;
-  lastUserActivityTime = now;
-  currentPage = (currentPage + 1) % profiles[currentProfile].pageCount;
-  pageChanged = true;
+  if (!pageArmed)
+  {
+    if (digitalRead(PAGE_BUTTON_PIN) == HIGH)
+      pageReleasedSinceMs = 0;
+    else if (pageReleasedSinceMs == 0)
+      pageReleasedSinceMs = now;
+    else if (now - pageReleasedSinceMs >= BUTTON_RELEASE_MS)
+      pageArmed = true;
+  }
+  return false;
+}
+
+static ButtonEvent pollMenuButton(unsigned long now)
+{
+  bool isDown = (digitalRead(MENU_BUTTON_PIN) == LOW); // микрик на GND
+
+  // Отпускание засчитываем только после устойчивой паузы: дребезг микрика иначе даёт лишний клик
+  if (isDown)
+    menuReleasedSinceMs = 0;
+  else if (menuBtnDown)
+  {
+    if (menuReleasedSinceMs == 0)
+      menuReleasedSinceMs = now;
+    if (now - menuReleasedSinceMs < BUTTON_RELEASE_MS)
+      return BUTTON_NONE;
+  }
+
+  if (isDown && !menuBtnDown)
+  {
+    menuBtnDown = true;
+    menuBtnDownMs = now;
+    menuLongFired = false;
+  }
+  else if (isDown && !menuLongFired)
+  {
+    if (now - menuBtnDownMs >= PROFILE_LONG_PRESS_MS)
+    {
+      menuLongFired = true;
+      return BUTTON_MENU_LONG;
+    }
+  }
+  else if (!isDown && menuBtnDown)
+  {
+    menuBtnDown = false;
+    if (!menuLongFired && now - lastMenuDebounceMs > DEBOUNCE_DELAY_MS)
+    {
+      lastMenuDebounceMs = now;
+      return BUTTON_MENU_SHORT;
+    }
+  }
+  return BUTTON_NONE;
+}
+
+void clearPendingButtons() { pageButtonPressed = false; }
+
+ButtonEvent pollButtons(unsigned long now)
+{
+  ButtonEvent e = pollPageButton(now) ? BUTTON_PAGE : pollMenuButton(now);
+  if (e != BUTTON_NONE)
+    lastUserActivityTime = now;
+  return e;
 }
 
 // ---- профиль-кнопка: удержание в меню = выбор ----
-static void selectProfile(unsigned long now)
+static void selectProfile()
 {
   currentProfile = menuCursor;
   currentPage = 0;
@@ -58,9 +124,7 @@ static void selectProfile(unsigned long now)
   if (deviceState == STATE_ACTIVE)
   {
     clearPageValues(currentPage);
-    resetPollQueue();
-    sendNextPollGroup();
-    lastPidPollTime = now;
+    pollerPageChanged();
   }
   LOGI("PROFILE", "-> %s", profiles[currentProfile].name);
 }
@@ -78,17 +142,23 @@ static void menuSelect(unsigned long now)
   case MENU_MAIN:
     if (menuCursor == 0)      goToMenu(MENU_PROFILES);
     else if (menuCursor == 1) goToMenu(MENU_ERRORS);
+    else if (menuCursor == 2) goToMenu(MENU_HEALTH);
+    else if (menuCursor == 3) runUpdateMode();    // не возвращается: выход через перезагрузку
     else                      menuActive = false; // EXIT
     break;
 
   case MENU_PROFILES:
-    if (menuCursor < totalProfiles) selectProfile(now);
+    if (menuCursor < totalProfiles) selectProfile();
     else                            goToMenu(MENU_MAIN); // BACK
     break;
 
   case MENU_ERRORS:
     if (menuCursor == 0) requestDTCs(); // SCAN
     else                 goToMenu(MENU_MAIN); // BACK
+    break;
+
+  case MENU_HEALTH:
+    goToMenu(MENU_MAIN); // любое удержание = назад
     break;
 
   case MENU_ERROR_RESULT:
@@ -114,6 +184,9 @@ static void menuNext()
   case MENU_ERRORS:
     menuCursor = (menuCursor + 1) % 2;
     break;
+  case MENU_HEALTH:
+    menuCursor = (menuCursor + 1) % (healthListCount() + 1); // +1 BACK
+    break;
   case MENU_ERROR_RESULT:
     if (dtcCount > 0)
       errorListCursor = (errorListCursor + 1) % dtcCount;
@@ -123,9 +196,6 @@ static void menuNext()
 
 static void handleLongPress(unsigned long now)
 {
-  profileLongFired = true;
-  lastUserActivityTime = now;
-
   if (menuActive)
   {
     menuSelect(now);
@@ -135,47 +205,27 @@ static void handleLongPress(unsigned long now)
   menuActive = true;
   menuScreen = MENU_MAIN;
   menuCursor = 0;
-  pageButtonPressed = false;
-  lastPageDebounceMs = now;
   LOGI("MENU", "open");
-}
-
-static void handleShortClick(unsigned long now)
-{
-  if (now - lastProfileDebounceMs <= DEBOUNCE_DELAY_MS)
-    return;
-  lastProfileDebounceMs = now;
-  lastUserActivityTime = now;
-  if (menuActive) // вне меню короткий клик ничего не делает
-    menuNext();
-}
-
-static void handleProfileButton(unsigned long now)
-{
-  bool isDown = (digitalRead(PROFILE_BUTTON_PIN) == LOW); // микрик на GND
-
-  if (isDown && !profileBtnDown)
-  {
-    profileBtnDown = true;
-    profileBtnDownMs = now;
-    profileLongFired = false;
-  }
-  else if (isDown && profileBtnDown && !profileLongFired)
-  {
-    if (now - profileBtnDownMs >= PROFILE_LONG_PRESS_MS)
-      handleLongPress(now);
-  }
-  else if (!isDown && profileBtnDown)
-  {
-    profileBtnDown = false;
-    if (!profileLongFired)
-      handleShortClick(now);
-    profileLongFired = false;
-  }
 }
 
 void handleInput(unsigned long now)
 {
-  handlePageButton(now);
-  handleProfileButton(now);
+  switch (pollButtons(now))
+  {
+  case BUTTON_PAGE: // в меню игнорируется
+    if (menuActive)
+      break;
+    currentPage = (currentPage + 1) % profiles[currentProfile].pageCount;
+    pageChanged = true;
+    break;
+  case BUTTON_MENU_SHORT: // вне меню короткий клик ничего не делает
+    if (menuActive)
+      menuNext();
+    break;
+  case BUTTON_MENU_LONG:
+    handleLongPress(now);
+    break;
+  case BUTTON_NONE:
+    break;
+  }
 }

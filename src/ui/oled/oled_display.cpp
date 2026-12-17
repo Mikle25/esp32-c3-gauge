@@ -1,11 +1,8 @@
 #include "ui/oled/oled_display.h"
-#include "config/display_config.h"
-
-#if defined(DISPLAY_OLED)
-
 #include "ui/oled/icons.h"
 #include "ui/menu_state.h"
 #include "ui/ui_common.h"
+#include "health/health_monitor.h"
 #include "config/hardware_config.h"
 #include "config/timing_config.h"
 #include "data/profiles.h"
@@ -18,6 +15,20 @@
 #include <string.h>
 
 static Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// Передача кадра по I2C занимает ~23 мс и блокирует loop, поэтому шлём только изменившийся кадр.
+static void present()
+{
+    static uint8_t sent[SCREEN_WIDTH * SCREEN_HEIGHT / 8];
+    static unsigned long sentMs = 0;
+    unsigned long now = millis();
+    // раз в секунду шлём и неизменный: экран восстановится после помехи по питанию или I2C
+    if (now - sentMs < OLED_REFRESH_MS && memcmp(sent, display.getBuffer(), sizeof(sent)) == 0)
+        return;
+    memcpy(sent, display.getBuffer(), sizeof(sent));
+    sentMs = now;
+    display.display();
+}
 
 static uint8_t textWidth(const char *str, uint8_t size)
 {
@@ -42,7 +53,7 @@ static void drawBootLogo()
     display.setCursor(0, 50);
     display.print("Performance");
 
-    display.display();
+    present();
     delay(2000);
 }
 
@@ -65,6 +76,28 @@ static void drawLinkIcon()
     display.drawBitmap(SCREEN_WIDTH - 8, 0, getStatusIcon(), 8, 8, SSD1306_WHITE);
 }
 
+// Тревога: баннер внизу (инвертированная полоса) либо мигающий "!" слева от значка связи
+static void drawAlert()
+{
+    AlertView v = getAlertView();
+    if (v.banner)
+    {
+        display.fillRect(0, SCREEN_HEIGHT - 11, SCREEN_WIDTH, 11, SSD1306_WHITE);
+        display.setTextColor(SSD1306_BLACK);
+        display.setTextSize(1);
+        display.setCursor(2, SCREEN_HEIGHT - 9);
+        display.print(v.critical ? "!! " : "! ");
+        display.print(v.text);
+        display.setTextColor(SSD1306_WHITE);
+    }
+    else if (v.glyph && (v.critical ? blinkPhaseOn() : true))
+    {
+        display.setTextSize(1);
+        display.setCursor(SCREEN_WIDTH - 16, 0);
+        display.print('!');
+    }
+}
+
 // ---------- переход между страницами ----------
 // При смене страницы на OVERLAY_MS показываются название и точки-индикатор,
 // затем страница «въезжает» справа за SLIDE_MS.
@@ -80,8 +113,7 @@ static uint32_t slideUntil = 0;     // millis(), до которого идёт 
 // Название: крупно (size 2) если помещается, иначе size 1 с переносом по словам на 2 строки
 static void drawOverlay()
 {
-    const String &label = getCurrentPage().label;
-    String text = label;
+    String text = getCurrentPage().label;
     text.trim();
 
     const uint8_t cols1 = SCREEN_WIDTH / 6;   // символов в строке size 1
@@ -294,6 +326,24 @@ static void drawLayout4(DisplayPage &page)
     }
 }
 
+// Прокручиваемый список под заголовком: 4 строки, мигающий курсор
+static void drawRows(const char *const *items, uint8_t count, uint8_t cursor)
+{
+    const uint8_t rows = 4, lineH = 12, y0 = 14;
+    uint8_t first = (cursor >= rows) ? cursor - rows + 1 : 0;
+    for (uint8_t i = 0; i < rows && first + i < count; i++)
+    {
+        uint8_t idx = first + i, y = y0 + i * lineH;
+        if (idx == cursor && blinkPhaseOn())
+        {
+            display.setCursor(0, y);
+            display.print(">");
+        }
+        display.setCursor(10, y);
+        display.print(items[idx]);
+    }
+}
+
 static void drawMenuMain()
 {
     display.setTextSize(1);
@@ -301,26 +351,7 @@ static void drawMenuMain()
     display.print("MENU");
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 
-    const uint8_t lineH = 12;
-    const uint8_t y0 = 14;
-
-    for (uint8_t i = 0; i < MAIN_MENU_COUNT; i++)
-    {
-        uint8_t y = y0 + i * lineH;
-
-        if (i == menuCursor)
-        {
-            bool on = blinkPhaseOn();
-            if (on)
-            {
-                display.setCursor(0, y);
-                display.print(">");
-            }
-        }
-
-        display.setCursor(10, y);
-        display.print(mainMenuItems[i]);
-    }
+    drawRows(mainMenuItems, MAIN_MENU_COUNT, menuCursor);
 }
 
 static void drawMenuProfiles()
@@ -478,6 +509,31 @@ static void drawMenuErrorResult()
     }
 }
 
+static void drawMenuHealth()
+{
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print("HEALTH");
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+
+    const uint8_t rows = 4, lineH = 12, y0 = 14;
+    uint8_t total = (uint8_t)healthListCount() + 1; // + BACK
+    uint8_t first = (menuCursor >= rows) ? menuCursor - rows + 1 : 0;
+    char buf[24];
+    for (uint8_t i = 0; i < rows && first + i < total; i++)
+    {
+        uint8_t idx = first + i, y = y0 + i * lineH;
+        if (idx == menuCursor && blinkPhaseOn())
+        {
+            display.setCursor(0, y);
+            display.print(">");
+        }
+        healthItemText(idx, buf, sizeof(buf));
+        display.setCursor(10, y);
+        display.print(buf);
+    }
+}
+
 static void drawMenu()
 {
     switch (menuScreen)
@@ -494,6 +550,9 @@ static void drawMenu()
     case MENU_ERROR_RESULT:
         drawMenuErrorResult();
         break;
+    case MENU_HEALTH:
+        drawMenuHealth();
+        break;
     }
 }
 
@@ -505,7 +564,7 @@ static void drawFrame()
     if (menuActive)
     {
         drawMenu();
-        display.display();
+        present();
         return;
     }
 
@@ -526,7 +585,8 @@ static void drawFrame()
     {
         drawOverlay();
         drawLinkIcon();
-        display.display();
+        drawAlert();
+        present();
         return;
     }
 
@@ -561,7 +621,8 @@ static void drawFrame()
     }
 
     drawLinkIcon();
-    display.display();
+    drawAlert();
+    present();
 }
 // ============================================================
 //  IDisplay
@@ -587,7 +648,7 @@ void OledDisplay::showMessage(const char *text)
     display.setTextSize(1);
     display.setCursor(0, 20);
     display.print(text);
-    display.display();
+    present();
 }
 
 void OledDisplay::render()
@@ -595,4 +656,29 @@ void OledDisplay::render()
     drawFrame();
 }
 
-#endif // DISPLAY_OLED
+void OledDisplay::showList(const char *title, const char *const *items, uint8_t count, uint8_t cursor)
+{
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.print(title);
+    display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
+    drawRows(items, count, cursor);
+    present();
+}
+
+void OledDisplay::showProgress(const char *title, uint8_t percent)
+{
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(0, 8);
+    display.print(title);
+    display.drawRect(10, 30, 108, 12, SSD1306_WHITE);
+    display.fillRect(14, 32, percent, 8, SSD1306_WHITE);
+    display.setCursor(52, 50);
+    display.print(percent);
+    display.print('%');
+    present();
+}

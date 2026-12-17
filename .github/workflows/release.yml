@@ -1,0 +1,44 @@
+# Релиз по тегу vX.Y.Z: тесты, сборка, firmware.bin и manifest.txt в GitHub Releases.
+# Прибор берёт manifest.txt из последнего релиза (releases/latest/download/manifest.txt).
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag
+        run: '[[ "$TAG" =~ ^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install platformio==6.1.18
+
+      - run: pio test -e native
+
+      - name: Build
+        run: FW_VERSION="${TAG#v}" pio run -e oled_release
+
+      - name: Manifest (newest first)
+        run: |
+          released=$(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '.[].tagName')
+          printf '%s\n%s\n' "$released" "$TAG" | sed -n 's/^v\([0-9.]*\)$/\1/p' | sort -Vru | head -8 > manifest.txt
+          cat manifest.txt
+
+      - name: Publish
+        run: gh release create "$TAG" .pio/build/oled_release/firmware.bin manifest.txt --title "$TAG" --generate-notes --latest

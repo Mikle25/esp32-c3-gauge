@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Генератор 1-битных иконок для OLED.
 
-Формы иконок повторяют векторный рисунок TFT (src/ui/tft/tft_icons.cpp, функция drawIcon,
-сетка 32x32). Скрипт растеризует их в 8x8 и 16x16 и пишет src/ui/oled/icons_bitmap.h.
+Формы иконок заданы векторами на сетке 32x32. Скрипт растеризует их в 8x8 и 16x16 и пишет src/ui/oled/icons_bitmap.h.
 Порядок иконок берётся из enum IconType в src/ui/icon_map.h.
 
 Запуск из корня проекта:  python3 tools/gen_oled_icons.py [--preview]
-Если меняете форму иконки в tft_icons.cpp — поправьте её и здесь (функция ICONS ниже).
+Форма иконок — функция ICONS ниже.
 """
 import math, re, sys, pathlib
 
@@ -419,7 +418,7 @@ def main():
     real = [n for n in names if n not in ('ICON_NONE', 'ICON_COUNT')]
 
     lines = ['#pragma once', '#include <Arduino.h>', '#include "ui/icon_map.h"', '',
-             '// АВТОГЕНЕРАЦИЯ: tools/gen_oled_icons.py (формы — из src/ui/tft/tft_icons.cpp). Не править руками.',
+             '// АВТОГЕНЕРАЦИЯ: tools/gen_oled_icons.py. Не править руками.',
              '// Индекс = IconType. Формат Adafruit drawBitmap: строки по байтам, старший бит слева.', '']
     for n in (8, 16):
         bpr = n // 8

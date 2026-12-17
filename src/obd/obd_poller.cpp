@@ -1,60 +1,107 @@
 #include "hal/log.h"
 #include "obd/obd_poller.h"
+#include <string.h>
 #include "ble/ble_transport.h"
 #include "config/obd_config.h"
 #include "config/timing_config.h"
 #include "data/profiles.h"
+#include "gauge_core/poll_scheduler.h"
+#include "gauge_core/uds.h"
 #include "obd/dtc.h"
 #include "obd/pid_database.h"
-#include <string.h>
 
-// ---- состояние опроса ----
-static uint16_t currentGroupPids[MAX_PIDS_PER_REQUEST] = {0x0000, 0x0000};
-static uint8_t currentGroupCount = 0;
-static uint8_t pendingGroupIndex = 0;
-static unsigned long lastPollSentMs = 0;
-static bool awaitingResponse = false;
+static_assert(MAX_PIDS_PER_REQUEST == gc::PollRequest::kMaxPids, "MAX_PIDS_PER_REQUEST must match gauge_core PollRequest");
+
+// ---- запрос в полёте ----
+struct Outstanding
+{
+  bool active;
+  RequestKind kind;
+  uint16_t dids[gc::PollRequest::kMaxPids];
+  uint8_t didCount;
+  uint32_t sentMs;
+  uint32_t timeoutMs;
+  char text[24];
+};
+static Outstanding out = {};
+
+static gc::PollScheduler sched;
+static uint32_t lastTickMs = 0;
+static uint32_t lastTesterMs = 0;
+static bool forcePoll = false;
 static bool pidPollPaused = false;
 static uint8_t consecutiveTimeouts = 0; // подряд таймаутов ответа
 static ObdStats stats;
-static char lastRequest[24] = "";
-
-// ---- атмосферное давление ----
-static bool ambientReceived = false;
-static unsigned long lastAmbientPollMs = 0;
-static bool ambientPollPending = false;
-static unsigned long ambientPollSentMs = 0;
 
 void pausePidPolling() { pidPollPaused = true; }
 void resumePidPolling() { pidPollPaused = false; }
-bool isAwaitingPollResponse() { return awaitingResponse; }
+bool isAwaitingPollResponse() { return out.active; }
 bool obdLinkLost() { return consecutiveTimeouts >= MAX_LINK_TIMEOUTS; }
 void resetLinkMonitor() { consecutiveTimeouts = 0; }
+const ObdStats &obdStats() { return stats; }
 
-// Обработчик строк от адаптера (вызывается из blePoll в потоке loop)
-void onAdapterLine(const String &line)
+void pollerInit()
 {
-  unsigned long latency = millis() - lastPollSentMs;
-  stats.responses++;
-  stats.latencySumMs += latency;
-  if (latency > stats.latencyMaxMs)
-    stats.latencyMaxMs = latency;
-  parseVLinkerResponse(line);
-  awaitingResponse = false;
+  sched.begin(WATCH_EVERY_N);
+  out.active = false;
+}
+
+bool pollerAddWatch(uint16_t pid, uint32_t periodMs)
+{
+  if (!trackParam(pid))
+  {
+    LOGW("POLL", "watch: PID %04X is not in the table", pid);
+    return false;
+  }
+  if (!sched.addWatch(pid, periodMs))
+  {
+    LOGE("POLL", "watch list is full, PID %04X skipped", pid);
+    return false;
+  }
+  return true;
+}
+
+// Атмосферное давление нужно показаниям gauge-PID и обновляется редко — раз в 10 минут
+static void registerBuiltinWatch()
+{
+  pollerAddWatch(AMBIENT_PID, AMBIENT_POLL_INTERVAL_MS);
+}
+
+void pollerOnConnected(uint32_t nowMs)
+{
+  registerBuiltinWatch(); // повторная регистрация безопасна (PID уже есть — берётся меньший период)
+  sched.resetAll();
+  out.active = false;
   consecutiveTimeouts = 0;
+  lastTickMs = lastTesterMs = nowMs;
+  forcePoll = true;
+  pidPollPaused = false;
 }
 
-void sendObdRequest(const String &req)
+void pollerPageChanged()
 {
-  strncpy(lastRequest, req.c_str(), sizeof(lastRequest) - 1);
-  lastRequest[sizeof(lastRequest) - 1] = '\0';
-  stats.requests++;
-  bleSendLine(req);
-  awaitingResponse = true;
-  lastPollSentMs = millis();
+  sched.resetPage();
+  forcePoll = true;
 }
 
-static uint8_t collectPagePids(uint8_t pageIdx, uint16_t *out)
+bool obdSendRequest(RequestKind kind, const char *req, uint32_t timeoutMs)
+{
+  if (!connected || out.active)
+    return false;
+  if (!bleSendLine(req))
+    return false;
+  out.active = true;
+  out.kind = kind;
+  out.didCount = 0;
+  out.sentMs = millis();
+  out.timeoutMs = timeoutMs;
+  strncpy(out.text, req, sizeof(out.text) - 1);
+  out.text[sizeof(out.text) - 1] = '\0';
+  stats.requests++;
+  return true;
+}
+
+static uint8_t collectPagePids(uint8_t pageIdx, uint16_t *outPids)
 {
   const Profile &pr = profiles[currentProfile];
   if (pageIdx >= pr.pageCount)
@@ -63,94 +110,73 @@ static uint8_t collectPagePids(uint8_t pageIdx, uint16_t *out)
   uint8_t n = 0;
   for (uint8_t i = 0; i < MAX_PIDS_PER_PAGE; i++)
     if (page.paramPids[i] != 0x0000)
-      out[n++] = page.paramPids[i];
+      outPids[n++] = page.paramPids[i];
   return n;
 }
 
-void resetPollQueue()
+static void completeOutstanding(uint32_t nowMs)
 {
-  pendingGroupIndex = 0;
-  awaitingResponse = false;
+  uint32_t latency = nowMs - out.sentMs;
+  stats.responses++;
+  stats.latencySumMs += latency;
+  if (latency > stats.latencyMaxMs)
+    stats.latencyMaxMs = latency;
+  out.active = false;
+  consecutiveTimeouts = 0;
 }
 
-bool sendNextPollGroup()
+static void sendPollRequest(const gc::PollRequest &req, uint32_t nowMs)
 {
-  if (pidPollPaused || !connected)
-    return false;
+  char text[24];
+  int n = snprintf(text, sizeof(text), "%02X", UDS_SERVICE_READ);
+  for (uint8_t i = 0; i < req.count && n > 0 && (size_t)n < sizeof(text) - 5; i++)
+    n += snprintf(text + n, sizeof(text) - n, "%04X", req.pids[i]);
 
-  if (awaitingResponse)
+  LOGD("REQ", "%s profile='%s' page='%s' req='%s'", req.watch ? "watch" : "page", profiles[currentProfile].name,
+       getCurrentPage().label, text);
+
+  if (!obdSendRequest(req.watch ? REQ_WATCH : REQ_POLL, text, PID_RESPONSE_TIMEOUT_MS))
+    return;
+  out.didCount = req.count;
+  for (uint8_t i = 0; i < req.count; i++)
   {
-    if (millis() - lastPollSentMs < PID_RESPONSE_TIMEOUT_MS)
-      return false;
-    awaitingResponse = false;
+    out.dids[i] = req.pids[i];
+    if (OBDParameter *p = findParamByPid(req.pids[i]))
+      p->lastReqMs = nowMs;
+  }
+}
+
+void pollerTick(uint32_t nowMs)
+{
+  if (out.active && (uint32_t)(nowMs - out.sentMs) >= out.timeoutMs)
+  {
+    out.active = false;
     consecutiveTimeouts++;
     stats.timeouts++;
-    LOGW("POLL", "watchdog: response timeout, skip (%u)", consecutiveTimeouts);
+    LOGW("POLL", "timeout for '%s' (%u in a row)", out.text, consecutiveTimeouts);
   }
+  if (out.active)
+    return;
+
+  if (nowMs - lastTesterMs >= TESTER_PRESENT_INTERVAL)
+  {
+    lastTesterMs = nowMs;
+    obdSendRequest(REQ_TESTER, "3E00", PID_RESPONSE_TIMEOUT_MS); // TesterPresent
+    return;
+  }
+
+  if (pidPollPaused)
+    return;
+  if (!forcePoll && nowMs - lastTickMs < PID_POLL_INTERVAL)
+    return;
+  forcePoll = false;
+  lastTickMs = nowMs;
 
   uint16_t pagePids[MAX_PIDS_PER_PAGE];
-  uint8_t pagePidCount = collectPagePids(currentPage, pagePids);
-  if (pagePidCount == 0)
-    return false;
-
-  uint8_t totalGroups = (pagePidCount + MAX_PIDS_PER_REQUEST - 1) / MAX_PIDS_PER_REQUEST;
-  if (pendingGroupIndex >= totalGroups)
-    pendingGroupIndex = 0;
-
-  uint8_t start = pendingGroupIndex * MAX_PIDS_PER_REQUEST;
-  currentGroupCount = 0;
-  currentGroupPids[0] = currentGroupPids[1] = 0x0000;
-  for (uint8_t g = 0; g < MAX_PIDS_PER_REQUEST && (start + g) < pagePidCount; g++)
-    currentGroupPids[currentGroupCount++] = pagePids[start + g];
-
-  char svc[4];
-  snprintf(svc, sizeof(svc), "%02X", UDS_SERVICE_READ);
-  String req = svc;
-  for (uint8_t g = 0; g < currentGroupCount; g++)
-  {
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%04X", currentGroupPids[g]);
-    req += buf;
-  }
-
-  LOGD("REQ", "profile='%s' page='%s' grp=%d req='%s'",
-                profiles[currentProfile].name, getCurrentPage().label.c_str(),
-                pendingGroupIndex, req.c_str());
-
-  sendObdRequest(req);
-  pendingGroupIndex++;
-  return true;
-}
-
-void pollAmbientIfDue()
-{
-  if (ambientPollPending)
-  {
-    if (millis() - ambientPollSentMs > AMBIENT_POLL_TIMEOUT_MS)
-    {
-      ambientPollPending = false;
-      awaitingResponse = false;
-      consecutiveTimeouts++;
-      stats.timeouts++;
-      LOGW("AMB", "watchdog timeout");
-    }
-    return;
-  }
-
-  if (awaitingResponse) // не мешаем основному опросу
-    return;
-
-  if (ambientReceived && (millis() - lastAmbientPollMs < AMBIENT_POLL_INTERVAL_MS))
-    return;
-
-  LOGD("AMB", "polling 0x4201");
-  currentGroupPids[0] = AMBIENT_PID;
-  currentGroupPids[1] = 0x0000;
-  currentGroupCount = 1;
-
-  sendObdRequest("224201");
-  ambientPollPending = true;
-  ambientPollSentMs = millis();
+  uint8_t pageCount = collectPagePids(currentPage, pagePids);
+  gc::PollRequest req;
+  if (sched.next(nowMs, pagePids, pageCount, &req))
+    sendPollRequest(req, nowMs);
 }
 
 void clearPageValues(uint8_t pageIdx)
@@ -161,151 +187,135 @@ void clearPageValues(uint8_t pageIdx)
   const DisplayPage &page = pr.pages[pageIdx];
   for (uint8_t i = 0; i < pageParamCount(page); i++)
     if (OBDParameter *p = findParamByPid(page.paramPids[i]))
-      p->value = PARAM_VALUE_UNSET;
+      paramClear(*p);
 }
 
 // ---- разбор ответа ----
-static int32_t readRaw(const String &line, int pos, const OBDParameter *param)
+static bool requested(uint16_t did)
 {
-  uint8_t len = getDataLength(param->dataType);
-  uint32_t v = 0;
-  for (uint8_t i = 0; i < len; i++)
-    v = (v << 8) | hexToByte(line[pos + i * 2], line[pos + i * 2 + 1]);
-
-  switch (param->dataType)
-  {
-  case DT_SIGNED_CHAR: return (int8_t)v;
-  case DT_SIGNED_INT:  return (int16_t)v;
-  default:             return (int32_t)v; // беззнаковые и SIGNED_LONG
-  }
-}
-
-static void applyValue(OBDParameter *param, float newVal)
-{
-  if (param->smoothFilter && param->value > -200.0f)
-    param->value = 0.8f * param->value + 0.2f * newVal;
-  else
-    param->value = newVal;
-}
-
-static const char *nrcName(uint8_t nrc)
-{
-  switch (nrc)
-  {
-  case 0x10: return "generalReject";
-  case 0x11: return "serviceNotSupported";
-  case 0x12: return "subFunctionNotSupported";
-  case 0x13: return "incorrectMessageLength";
-  case 0x14: return "responseTooLong";
-  case 0x21: return "busyRepeatRequest";
-  case 0x22: return "conditionsNotCorrect";
-  case 0x24: return "requestSequenceError";
-  case 0x31: return "requestOutOfRange (PID не поддерживается)";
-  case 0x33: return "securityAccessDenied";
-  case 0x78: return "responsePending";
-  case 0x7F: return "serviceNotSupportedInActiveSession";
-  default:   return "?";
-  }
-}
-
-// Ошибки самого адаптера (ELM-совместимые), приходят текстом
-static bool isAdapterError(const String &line)
-{
-  static const char *const ERRORS[] = {"NODATA", "?", "CANERROR", "BUSBUSY", "BUSERROR", "BUFFERFULL",
-                                       "UNABLETOCONNECT", "STOPPED", "ERROR", "FBERROR", "DATAERROR"};
-  for (const char *e : ERRORS)
-    if (line.indexOf(e) != -1)
+  for (uint8_t i = 0; i < out.didCount; i++)
+    if (out.dids[i] == did)
       return true;
   return false;
 }
 
-void parseVLinkerResponse(const String &line)
+static void handleReadResponse(const char *line, uint32_t nowMs)
 {
-  // Ответ на 0x19 (DTC)
-  if (line.startsWith("59"))
+  gc::DidValue vals[MAX_PIDS_PER_PAGE > 8 ? MAX_PIDS_PER_PAGE : 8];
+  gc::ReadResult rr = gc::parseReadByDid(line, pidDidLookup, nullptr, vals, sizeof(vals) / sizeof(vals[0]));
+
+  bool matched = false;
+  for (size_t i = 0; i < rr.count; i++)
   {
+    OBDParameter *p = findParamByPid(vals[i].did);
+    if (!p)
+      continue; // lookup уже отсёк бы неизвестные, сюда не попадаем
+    float v = gc::applyFormula(vals[i].raw, p->dataType == gc::DT_BITFIELD, p->multiply, p->divide, p->add);
+    paramApplyValue(*p, v, nowMs);
+    p->okCount++;
+    sched.noteOk(p->pid, nowMs);
+    if (out.active && requested(p->pid))
+      matched = true;
+
+    LOGD("PID", "%04X %-5s raw=%ld val=%.*f %s (filtered=%.*f%s)", p->pid, p->label, (long)vals[i].raw, p->decimals, v,
+         p->units, p->decimals, p->value, p->gauge ? ", gauge" : "");
+    if (p->pid == AMBIENT_PID)
+      LOGI("AMB", "updated: %.3f bar", v);
+  }
+
+  if (rr.status != gc::RS_OK)
+    LOGW("OBD", "read response status=%d count=%u consumed=%u: '%s' for req '%s'", (int)rr.status, (unsigned)rr.count,
+         (unsigned)rr.consumed, line, out.text);
+
+  if (!out.active)
+  {
+    if (rr.count > 0)
+      stats.late++; // данные корректны и приняты, но запрос уже снят по таймауту
+    return;
+  }
+
+  if (matched)
+  {
+    for (uint8_t i = 0; i < out.didCount; i++) // запрошенные PID, которых нет в ответе
+    {
+      bool found = false;
+      for (size_t k = 0; k < rr.count; k++)
+        if (vals[k].did == out.dids[i])
+          found = true;
+      if (!found)
+        if (OBDParameter *p = findParamByPid(out.dids[i]))
+        {
+          p->missCount++;
+          LOGW("PID", "%04X (%s) missing in response '%s'", p->pid, p->label, line);
+        }
+    }
+    completeOutstanding(nowMs);
+  }
+  else if (rr.count == 0)
+  {
+    stats.unparsed++; // ответ есть, но разобрать нечего: двигаемся дальше, не ждём таймаут
+    completeOutstanding(nowMs);
+  }
+  else
+  {
+    stats.late++; // чужие DID (ответ на предыдущий запрос, пришедший после таймаута): ждём свой
+  }
+}
+
+void onAdapterLine(const char *line)
+{
+  uint32_t now = millis();
+  switch (gc::classifyResponse(line))
+  {
+  case gc::RK_READ_DID:
+    handleReadResponse(line, now);
+    break;
+
+  case gc::RK_DTC:
     parseDTCResponse(line);
-    return;
-  }
+    if (out.active && out.kind == REQ_DTC)
+      completeOutstanding(now);
+    break;
 
-  // Отрицательный ответ: 7F <service> <NRC>
-  if (line.startsWith("7F") && line.length() >= 6)
+  case gc::RK_NEGATIVE:
   {
-    uint8_t nrc = hexToByte(line[4], line[5]);
+    uint8_t svc = 0, nrc = 0;
+    gc::parseNegative(line, &svc, &nrc);
+    if (nrc == 0x78) // responsePending: ЭБУ ещё думает, продолжаем ждать (таймаут по-прежнему действует)
+    {
+      LOGD("OBD", "response pending for '%s'", out.text);
+      break;
+    }
     stats.negative++;
-    LOGW("OBD", "negative response: service=%.2s NRC=%02X (%s) for req '%s'",
-         line.c_str() + 2, nrc, nrcName(nrc), lastRequest);
-    return;
+    LOGW("OBD", "negative response: service=%02X NRC=%02X (%s) for req '%s'", svc, nrc, gc::nrcName(nrc), out.text);
+    if (out.active)
+      completeOutstanding(now);
+    break;
   }
 
-  if (line.startsWith("7E"))
-  {
+  case gc::RK_TESTER_PRESENT:
     LOGD("OBD", "TesterPresent ack");
-    return;
-  }
+    if (out.active && out.kind == REQ_TESTER)
+      completeOutstanding(now);
+    break;
 
-  int startIdx = line.indexOf("62");
-  if (startIdx == -1)
-  {
-    stats.unparsed++;
-    if (isAdapterError(line))
-      LOGW("OBD", "adapter error '%s' for req '%s'", line.c_str(), lastRequest);
+  case gc::RK_SESSION:
+  case gc::RK_NONE:
+    break; // ответы инициализации адаптера разбирает vlinker_adapter
+
+  case gc::RK_ADAPTER_ERROR:
+  case gc::RK_UNKNOWN:
+    if (out.active)
+    {
+      stats.unparsed++;
+      LOGW("OBD", "%s '%s' for req '%s'", gc::isAdapterErrorText(line) ? "adapter error" : "unrecognized response", line,
+           out.text);
+      completeOutstanding(now);
+    }
     else
-      LOGW("OBD", "unrecognized response '%s' for req '%s'", line.c_str(), lastRequest);
-    return;
+      LOGD("OBD", "line outside of a request: '%s'", line);
+    break;
   }
-
-  int pos = startIdx + 2;
-
-  for (uint8_t i = 0; i < currentGroupCount; i++)
-  {
-    OBDParameter *param = findParamByPid(currentGroupPids[i]);
-    if (!param)
-    {
-      LOGW("PID", "%04X not in database", currentGroupPids[i]);
-      continue;
-    }
-
-    char pidBuf[8];
-    snprintf(pidBuf, sizeof(pidBuf), "%04X", param->pid);
-    if (!line.substring(pos).startsWith(pidBuf))
-    {
-      param->missCount++;
-      LOGW("PID", "%s (%s) missing in response '%s'", pidBuf, param->label, line.c_str());
-      continue;
-    }
-    pos += 4;
-
-    uint8_t len = getDataLength(param->dataType);
-    if (line.length() < (unsigned)(pos + len * 2))
-    {
-      param->missCount++;
-      LOGW("PID", "%s (%s) truncated: need %u data bytes, line='%s'", pidBuf, param->label, len, line.c_str());
-      continue;
-    }
-
-    int32_t raw = readRaw(line, pos, param);
-    float newVal = executeConversionFormula(raw, param);
-    pos += len * 2;
-    applyValue(param, newVal);
-    param->okCount++;
-    param->lastUpdateMs = millis();
-
-    LOGD("PID", "%s %-5s raw=%ld val=%.*f %s (filtered=%.*f%s)", pidBuf, param->label, (long)raw,
-         param->decimals, newVal, param->units, param->decimals, param->value,
-         param->gauge ? ", gauge" : "");
-
-    if (param->pid == AMBIENT_PID)
-    {
-      ambientReceived = true;
-      lastAmbientPollMs = millis();
-      ambientPollPending = false;
-      LOGI("AMB", "updated: %.3f bar", newVal);
-    }
-  }
-
-  if (pos < (int)line.length())
-    LOGD("OBD", "unused tail in response: '%s'", line.c_str() + pos);
 }
 
 // ---- статистика ----
@@ -313,9 +323,9 @@ void logPollStats()
 {
   unsigned long now = millis();
   float avgLat = stats.responses ? (float)stats.latencySumMs / stats.responses : 0;
-  LOGI("STAT", "req=%lu resp=%lu timeouts=%lu nrc=%lu unparsed=%lu | latency avg=%.0f max=%lu ms | heap=%u min=%u",
+  LOGI("STAT", "req=%lu resp=%lu timeouts=%lu nrc=%lu unparsed=%lu late=%lu | latency avg=%.0f max=%lu ms | heap=%u min=%u",
        (unsigned long)stats.requests, (unsigned long)stats.responses, (unsigned long)stats.timeouts,
-       (unsigned long)stats.negative, (unsigned long)stats.unparsed, avgLat,
+       (unsigned long)stats.negative, (unsigned long)stats.unparsed, (unsigned long)stats.late, avgLat,
        (unsigned long)stats.latencyMaxMs, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
 
   // PID текущей страницы
@@ -332,5 +342,28 @@ void logPollStats()
     else
       LOGW("STAT", "  %04X %-5s NO DATA ok=%lu miss=%lu", p->pid, p->label,
            (unsigned long)p->okCount, (unsigned long)p->missCount);
+  }
+}
+
+void obdPrintStats(Print &out)
+{
+  float avgLat = stats.responses ? (float)stats.latencySumMs / stats.responses : 0;
+  out.printf("req=%lu resp=%lu timeouts=%lu nrc=%lu unparsed=%lu late=%lu latency avg=%.0f max=%lu ms heap=%u min=%u\n",
+             (unsigned long)stats.requests, (unsigned long)stats.responses, (unsigned long)stats.timeouts,
+             (unsigned long)stats.negative, (unsigned long)stats.unparsed, (unsigned long)stats.late, avgLat,
+             (unsigned long)stats.latencyMaxMs, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
+  out.printf("tracked PIDs=%u, watch PIDs=%u\n", (unsigned)trackedParamCount(), (unsigned)sched.watchCount());
+  for (size_t i = 0; i < sched.watchCount(); i++)
+  {
+    const OBDParameter *p = findParamByPid(sched.watchPid(i));
+    if (!p)
+      continue;
+    if (p->hasValue)
+      out.printf("  %04X %-5s %.*f %s age=%lu ms ok=%lu miss=%lu (every %lu ms)\n", p->pid, p->label, p->decimals,
+                 paramDisplayValue(*p), p->units, (unsigned long)paramAgeMs(*p, millis()), (unsigned long)p->okCount,
+                 (unsigned long)p->missCount, (unsigned long)sched.watchPeriod(i));
+    else
+      out.printf("  %04X %-5s no data ok=%lu miss=%lu (every %lu ms)\n", p->pid, p->label, (unsigned long)p->okCount,
+                 (unsigned long)p->missCount, (unsigned long)sched.watchPeriod(i));
   }
 }

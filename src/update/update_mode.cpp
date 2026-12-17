@@ -1,0 +1,314 @@
+#include "update/update_mode.h"
+#include <Arduino.h>
+#include <HTTPClient.h>
+#include <HTTPUpdate.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <esp_ota_ops.h>
+#include <string.h>
+#include "app/input_handler.h"
+#include "ble/ble_transport.h"
+#include "config/timing_config.h"
+#include "config/update_config.h"
+#include "gauge_core/manifest.h"
+#include "hal/log.h"
+#include "trip/trip_log.h"
+#include "ui/display.h"
+#include "update/github_certs.h"
+#include "update/wifi_store.h"
+
+#ifndef FW_VERSION
+#define FW_VERSION ""
+#endif
+
+static const char *installedVersion() { return FW_VERSION[0] ? FW_VERSION : "dev"; }
+
+// Ждёт нажатия; список перерисовывается, чтобы мигал курсор. Долго никто не жмёт — выходим.
+static ButtonEvent waitButton(const char *title, const char *const *items, uint8_t count, uint8_t cursor)
+{
+  unsigned long start = millis();
+  unsigned long lastDraw = 0;
+  clearPendingButtons(); // нажатие во время подключения не должно сразу закрыть список или ошибку
+  for (;;)
+  {
+    unsigned long now = millis();
+    ButtonEvent e = pollButtons(now);
+    if (e != BUTTON_NONE)
+      return e;
+    if (now - start >= UPDATE_IDLE_MS)
+      ESP.restart();
+    if (items && now - lastDraw >= DISPLAY_FRAME_MS)
+    {
+      lastDraw = now;
+      getDisplay().showList(title, items, count, cursor);
+    }
+    delay(5);
+  }
+}
+
+// Меню из кнопок: коротко — вниз, долго — выбрать, кнопка страниц — назад (возвращает -1)
+static int choose(const char *title, const char *const *items, uint8_t count)
+{
+  uint8_t cursor = 0;
+  for (;;)
+  {
+    ButtonEvent e = waitButton(title, items, count, cursor);
+    if (e == BUTTON_PAGE)
+      return -1;
+    if (e == BUTTON_MENU_LONG)
+      return cursor;
+    cursor = (cursor + 1) % count;
+  }
+}
+
+// Показать причину, дождаться любой кнопки и перезагрузиться (прошивка не менялась)
+static void fail(const char *text)
+{
+  LOGE("UPDATE", "%s", text);
+  showDisplayMessage(text);
+  waitButton(nullptr, nullptr, 0, 0);
+  ESP.restart();
+}
+
+struct Network
+{
+  char ssid[33];
+  int8_t rssi;
+  int8_t slot; // слот с сохранённым паролем, -1 — пароля нет
+};
+
+static int8_t savedSlot(const char *name)
+{
+  String ssid, pass;
+  for (uint8_t i = 0; i < WIFI_SLOTS; i++)
+    if (wifiLoad(i, ssid, pass) && ssid == name)
+      return i;
+  return -1;
+}
+
+// Видимые сети без повторов: сначала с сохранённым паролем, дальше по силе сигнала
+static uint8_t scanWifi(Network *out, uint8_t max)
+{
+  WiFi.mode(WIFI_STA);
+  int found = WiFi.scanNetworks(); // результат уже отсортирован по сигналу
+  LOGI("WIFI", "scan: %d networks", found);
+  uint8_t n = 0;
+  for (uint8_t pass = 0; pass < 2; pass++)
+    for (int i = 0; i < found && n < max; i++)
+    {
+      String name = WiFi.SSID(i);
+      int8_t slot = savedSlot(name.c_str());
+      if (name.length() == 0 || name.length() >= sizeof(out[0].ssid) || (slot >= 0) != (pass == 0))
+        continue;
+      bool dup = false;
+      for (uint8_t k = 0; k < n; k++)
+        dup = dup || name == out[k].ssid;
+      if (dup)
+        continue;
+      strcpy(out[n].ssid, name.c_str());
+      out[n].rssi = (int8_t)WiFi.RSSI(i);
+      out[n].slot = slot;
+      n++;
+    }
+  WiFi.scanDelete();
+  return n;
+}
+
+static bool connectSaved(uint8_t slot)
+{
+  String ssid, pass;
+  if (!wifiLoad(slot, ssid, pass))
+    return false;
+  WiFi.disconnect();
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  WiFi.setTxPower(UPDATE_WIFI_TX_POWER);
+  unsigned long start = millis();
+  while (millis() - start < UPDATE_WIFI_WAIT_MS)
+  {
+    if (WiFi.status() == WL_CONNECTED)
+      return true;
+    delay(100);
+  }
+  LOGW("WIFI", "no connection, status=%d", (int)WiFi.status());
+  return false;
+}
+
+// Список найденных сетей; возвращается после успешного подключения. "*" — пароль сохранён.
+static void pickWifi()
+{
+  static Network nets[UPDATE_MAX_NETWORKS];
+  static char labels[UPDATE_MAX_NETWORKS][21];
+  const char *items[UPDATE_MAX_NETWORKS + 2];
+  for (;;)
+  {
+    showDisplayMessage("SCANNING WIFI...");
+    uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
+    for (uint8_t i = 0; i < n; i++)
+    {
+      snprintf(labels[i], sizeof(labels[i]), "%s%.18s", nets[i].slot >= 0 ? "*" : " ", nets[i].ssid);
+      items[i] = labels[i];
+    }
+    items[n] = "RESCAN";
+    items[n + 1] = "BACK";
+
+    int pick = choose("SELECT WIFI", items, n + 2);
+    if (pick < 0 || pick == n + 1)
+      ESP.restart();
+    if (pick == n)
+      continue;
+    if (nets[pick].slot < 0)
+    {
+      showDisplayMessage("NO PASSWORD (USB)");
+      delay(2000);
+      continue;
+    }
+    showDisplayMessage("CONNECTING WIFI...");
+    if (connectSaved((uint8_t)nets[pick].slot))
+      return;
+    showDisplayMessage("WIFI FAILED");
+    delay(2000);
+  }
+}
+
+// Редиректы GitHub ведут на другой сервер, а HTTPClient из Arduino core 2.x может переиспользовать
+// старое соединение. Поэтому идём по ним сами, каждый раз с новым клиентом.
+// Возвращает конечный URL (пусто — ошибка); если body != nullptr, читает туда тело ответа.
+static String resolveUrl(String url, String *body)
+{
+  for (uint8_t hop = 0; hop < 4; hop++)
+  {
+    WiFiClientSecure client;
+    client.setCACert(GITHUB_ROOT_CAS);
+    HTTPClient http;
+    const char *headers[] = {"Location"};
+    if (!http.begin(client, url))
+      return String();
+    http.collectHeaders(headers, 1);
+    int code = http.GET();
+    LOGI("UPDATE", "GET hop %u -> %d", hop, code);
+    if (code == HTTP_CODE_MOVED_PERMANENTLY || code == HTTP_CODE_FOUND || code == HTTP_CODE_TEMPORARY_REDIRECT)
+    {
+      url = http.header("Location");
+      if (!url.startsWith("https://"))
+        return String();
+      continue;
+    }
+    if (code != HTTP_CODE_OK)
+      return String();
+    if (body)
+    {
+      int size = http.getSize();
+      if (size <= 0 || size > (int)UPDATE_MANIFEST_MAX)
+        return String();
+      *body = http.getString();
+    }
+    return url;
+  }
+  return String();
+}
+
+void runWifiTest()
+{
+  setCpuFrequencyMhz(CPU_UPDATE_MHZ);
+  tripEnd("wifi test"); // дальше перезагрузка: сбросить буфер журнала
+  bleRelease();
+  static Network nets[UPDATE_MAX_NETWORKS];
+  uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
+  for (uint8_t i = 0; i < n; i++)
+    Serial.printf("%c %-32s %d dBm\n", nets[i].slot >= 0 ? '*' : ' ', nets[i].ssid, nets[i].rssi);
+  for (uint8_t i = 0; i < n; i++)
+  {
+    if (nets[i].slot < 0)
+      continue;
+    Serial.printf("connecting to %s... ", nets[i].ssid);
+    if (!connectSaved((uint8_t)nets[i].slot))
+    {
+      Serial.println("FAILED");
+      continue;
+    }
+    Serial.println(WiFi.localIP());
+    String manifest;
+    bool ok = resolveUrl(String(RELEASES_URL) + "/latest/download/manifest.txt", &manifest).length() > 0;
+    Serial.printf("manifest: %s\n%s", ok ? "OK" : "FAILED", manifest.c_str());
+  }
+  Serial.println("wifi test done, rebooting");
+  delay(500);
+  ESP.restart();
+}
+
+static void install(const char *version)
+{
+  showDisplayMessage("PREPARING...");
+  String url = resolveUrl(String(RELEASES_URL) + "/download/v" + version + "/firmware.bin", nullptr);
+  if (url.length() == 0)
+    fail("DOWNLOAD FAILED");
+
+  WiFiClientSecure client;
+  client.setCACert(GITHUB_ROOT_CAS);
+  httpUpdate.rebootOnUpdate(false);
+  httpUpdate.onProgress([](int done, int total) {
+    static uint8_t shown = 0xFF;
+    uint8_t percent = total > 0 ? (uint8_t)((int64_t)done * 100 / total) : 0;
+    if (percent != shown)
+    {
+      shown = percent;
+      getDisplay().showProgress("DOWNLOADING", percent);
+    }
+  });
+  // Раздел загрузки переключается только после проверки образа: обрыв оставляет старую прошивку
+  if (httpUpdate.update(client, url) != HTTP_UPDATE_OK)
+  {
+    LOGE("UPDATE", "%s", httpUpdate.getLastErrorString().c_str());
+    fail("UPDATE FAILED");
+  }
+  showDisplayMessage("DONE. REBOOTING...");
+  delay(1500);
+  ESP.restart();
+}
+
+void runUpdateMode()
+{
+  LOGI("UPDATE", "enter, installed %s", installedVersion());
+  // Пока новая прошивка не подтверждена, записать следующую нельзя; раз меню работает — подтверждаем
+  esp_ota_mark_app_valid_cancel_rollback();
+  tripEnd("update");
+  setCpuFrequencyMhz(CPU_UPDATE_MHZ); // выход из режима — всегда перезагрузка
+  bleRelease(); // TLS нужна память BLE
+
+  pickWifi();
+
+  showDisplayMessage("LOADING VERSIONS...");
+  String manifest;
+  if (resolveUrl(String(RELEASES_URL) + "/latest/download/manifest.txt", &manifest).length() == 0)
+    fail("NO MANIFEST");
+
+  static char versions[UPDATE_MAX_VERSIONS][gc::VERSION_LEN];
+  uint8_t n = (uint8_t)gc::parseManifest(manifest.c_str(), versions, UPDATE_MAX_VERSIONS);
+  if (n == 0)
+    fail("NO VERSIONS");
+
+  static char labels[UPDATE_MAX_VERSIONS][gc::VERSION_LEN + 2];
+  const char *items[UPDATE_MAX_VERSIONS + 1];
+  for (uint8_t i = 0; i < n; i++)
+  {
+    snprintf(labels[i], sizeof(labels[i]), "%s%s", versions[i],
+             strcmp(versions[i], installedVersion()) == 0 ? " *" : "");
+    items[i] = labels[i];
+  }
+  items[n] = "BACK";
+
+  char title[24];
+  snprintf(title, sizeof(title), "UPDATE  now %s", installedVersion());
+  for (;;)
+  {
+    int pick = choose(title, items, n + 1);
+    if (pick < 0 || pick == n)
+      ESP.restart();
+
+    char question[24];
+    snprintf(question, sizeof(question), "INSTALL %s?", versions[pick]);
+    const char *const answers[] = {"NO", "YES"};
+    if (choose(question, answers, 2) == 1)
+      install(versions[pick]);
+  }
+}

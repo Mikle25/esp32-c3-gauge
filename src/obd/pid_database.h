@@ -1,14 +1,32 @@
 #pragma once
+#include "gauge_core/uds.h"
+#include "obd/bmw_pid_entry.h"
 #include "obd/obd_types.h"
 
-// База параметров OBD (заполняется из data/b48_pid_data.h)
-extern OBDParameter dbParams[];
-extern const uint16_t totalParams;
+// База параметров OBD.
+//  - Описания всех PID (~330 шт.) — константная таблица во флеше (data/b48_pid_data.h), поиск бинарный.
+//  - Состояние (значение, счётчики) хранится только у «отслеживаемых» PID — см. trackParam().
 
+// Подготовка: отслеживаются PID всех страниц всех профилей, атмосферное давление и обороты.
+// Остальные модули (здоровье, журнал) добавляют свои PID через trackParam() в своём init.
 void initObdDatabase();
+
+// Описание PID из таблицы (nullptr — такого PID нет в таблице)
+const bmw_pid_entry *findPidEntry(uint16_t pid);
+
+// Состояние PID. Выделяет слот, если PID ещё не отслеживался; nullptr — нет в таблице или слоты кончились.
+OBDParameter *trackParam(uint16_t pid);
+// Только поиск среди отслеживаемых (nullptr, если PID не отслеживается)
 OBDParameter *findParamByPid(uint16_t pid);
-inline bool paramHasValue(const OBDParameter &p) { return p.value > -200.0f; }
+uint8_t trackedParamCount();
+
+inline bool paramHasValue(const OBDParameter &p) { return p.hasValue; }
+void paramClear(OBDParameter &p);
+uint32_t paramAgeMs(const OBDParameter &p, uint32_t nowMs);
+// Записать новое значение (с учётом сглаживания)
+void paramApplyValue(OBDParameter &p, float newVal, uint32_t nowMs);
+
 float paramDisplayValue(const OBDParameter &param); // с учётом gauge/атмосферы
-uint8_t getDataLength(DataType dt);
-float executeConversionFormula(int32_t raw, const OBDParameter *param);
-uint8_t hexToByte(char high, char low);
+
+// Для gc::parseReadByDid: длина и знаковость берутся из базы
+bool pidDidLookup(uint16_t did, gc::DidInfo *out, void *ctx);
