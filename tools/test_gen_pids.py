@@ -1,7 +1,8 @@
 import re
 import unittest
 
-from gen_pids import COLUMNS, CSV_PATH, HEADER_PATH, ROOT, render
+from gen_pids import (ADMIN_CSV_PATH, ADMIN_FACTORY_PATH, COLUMNS, CSV_PATH, FACTORY_PATH, HEADER_PATH,
+                      ROOT, factory_json, render)
 
 # файлы прошивки, которые ссылаются на PID по номеру
 PID_USERS = ["include/config/obd_config.h", "include/config/trip_config.h", "src/health/health_rules.cpp",
@@ -16,6 +17,11 @@ class GenPidsTest(unittest.TestCase):
         with CSV_PATH.open(encoding="utf-8-sig", newline="") as source:
             self.assertEqual(render(source), HEADER_PATH.read_text(encoding="utf-8"),
                              "run: python3 tools/gen_pids.py")
+
+    def test_admin_copies_are_fresh(self):
+        self.assertEqual(ADMIN_CSV_PATH.read_bytes(), CSV_PATH.read_bytes(), "run: python3 tools/gen_pids.py")
+        self.assertEqual(ADMIN_FACTORY_PATH.read_text(encoding="utf-8"),
+                         factory_json(FACTORY_PATH.read_text(encoding="utf-8")), "run: python3 tools/gen_pids.py")
 
     def test_pids_used_by_firmware_are_in_csv(self):
         with CSV_PATH.open(encoding="utf-8-sig", newline="") as source:

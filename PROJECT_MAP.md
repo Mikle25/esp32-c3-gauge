@@ -113,9 +113,9 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `settings` | разбирает и проверяет файл настроек |
 | `smoothing`, `hex`, `data_type` | сглаживание и мелкие преобразования |
 
-## Админка — `admin/` (начата, этап 1 из плана)
+## Админка — `admin/` (этап 3 из плана: вход по паролю, редактор профилей и параметров, публикация)
 
-`web/` — интерфейс на Next.js, `api/` — сервер на Python. Запуск и Vercel: [admin/README.md](admin/README.md), план: [plan.md](.claude/work/web-admin/plan.md).
+`web/` — интерфейс на Next.js, `api/` — сервер на Python (проверка настроек в `settings_model.py`: пределы те же, что в `lib/gauge_core/.../settings.h`, менять вместе). Имитатор устройства: `tools/device_emulator.py`. Запуск и Vercel: [admin/README.md](admin/README.md), план: [plan.md](.claude/work/web-admin/plan.md).
 Проверка связи с платы: консольная команда `cloudtest https://адрес`, сертификаты в `src/update/cloud_certs.h`.
 
 ## Настройки

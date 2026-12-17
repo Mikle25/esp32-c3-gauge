@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data/pids.csv -> src/data/b48_pid_data.h. Запуск: python3 tools/gen_pids.py"""
+"""data/pids.csv -> src/data/b48_pid_data.h и копии для админки. Запуск: python3 tools/gen_pids.py"""
 import csv
 import re
 from pathlib import Path
@@ -7,6 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CSV_PATH = ROOT / "data" / "pids.csv"
 HEADER_PATH = ROOT / "src" / "data" / "b48_pid_data.h"
+FACTORY_PATH = ROOT / "src" / "data" / "factory_settings.h"
+# Vercel видит только папку admin/, поэтому каталог и заводские настройки копируются туда
+ADMIN_CSV_PATH = ROOT / "admin" / "api" / "pids.csv"
+ADMIN_FACTORY_PATH = ROOT / "admin" / "api" / "factory.json"
 
 COLUMNS = "pid description units data_type multiply divide add label decimals".split()
 DATA_TYPES = {"BITFIELD", "unsigned char", "signed char", "unsigned int",
@@ -80,10 +84,17 @@ def render(lines):
     return TEMPLATE % "\n".join(rows[pid] for pid in sorted(rows))
 
 
+def factory_json(header):
+    return header.split('R"json(', 1)[1].split(')json"', 1)[0] + "\n"
+
+
 def main():
     with CSV_PATH.open(encoding="utf-8-sig", newline="") as source:  # -sig: Excel добавляет BOM
         header = render(source)
     HEADER_PATH.write_text(header, encoding="utf-8", newline="\n")
+    ADMIN_CSV_PATH.write_bytes(CSV_PATH.read_bytes())
+    ADMIN_FACTORY_PATH.write_text(factory_json(FACTORY_PATH.read_text(encoding="utf-8")),
+                                  encoding="utf-8", newline="\n")
     print(f"written {HEADER_PATH.relative_to(ROOT)}")
 
 
