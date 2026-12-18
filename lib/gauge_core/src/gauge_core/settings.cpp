@@ -72,6 +72,37 @@ bool readProfile(JsonVariantConst v, Profile &pr)
     return true;
 }
 
+bool readNumber(JsonVariantConst v, float &out)
+{
+    if (!v.is<float>())
+        return false;
+    out = v.as<float>();
+    return true;
+}
+
+bool readOverride(const char *key, JsonVariantConst v, PidOverride &o)
+{
+    if (strlen(key) != 4 || !hexValid(key, 4))
+        return false;
+    o.pid = (uint16_t)hexValue(key, 4);
+    static const char *const TYPES[] = {"BITFIELD", "unsigned char", "signed char", "unsigned int",
+                                        "signed int", "unsigned long", "signed long"};
+    bool typeOk = false;
+    if (copyText(v["data_type"], o.dataType, sizeof(o.dataType)))
+        for (const char *type : TYPES)
+            typeOk = typeOk || strcmp(type, o.dataType) == 0;
+    const char *units = v["units"] | ""; // единиц может не быть
+    if (strlen(units) >= sizeof(o.units))
+        return false;
+    strcpy(o.units, units);
+    if (!v["decimals"].is<uint8_t>() || v["decimals"].as<uint8_t>() > 6)
+        return false;
+    o.decimals = v["decimals"].as<uint8_t>();
+    return o.pid != 0 && typeOk && copyText(v["label"], o.label, sizeof(o.label)) &&
+           readNumber(v["multiply"], o.multiply) && readNumber(v["divide"], o.divide) && o.divide != 0 &&
+           readNumber(v["add"], o.add);
+}
+
 bool pidCountFits(const Settings &s)
 {
     uint16_t seen[MAX_SETTINGS_PIDS];
@@ -103,6 +134,12 @@ bool readSettings(const char *json, size_t len, Settings &out)
     out.revision = doc["revision"].as<uint32_t>();
     for (JsonVariantConst profile : profiles)
         if (!readProfile(profile, out.profiles[out.profileCount++]))
+            return false;
+    // "отключён" — только про выбор в админке: тревоги и журнал берут строку таблицы как есть
+    for (JsonPairConst item : doc["pids"].as<JsonObjectConst>())
+        if (!(item.value()["disabled"] | false) &&
+            (out.overrideCount == MAX_PID_OVERRIDES ||
+            !readOverride(item.key().c_str(), item.value(), out.overrides[out.overrideCount++])))
             return false;
     return pidCountFits(out);
 }

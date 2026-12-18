@@ -16,6 +16,18 @@ extern volatile uint8_t currentPage;
 // Настройки из /settings.json (или заводские), последний профиль и страницы профилей.
 // Вызывать первым: остальные модули читают profiles[].
 void initProfiles();
+// Действующие настройки (правки параметров читает pid_database)
+const gc::Settings &deviceSettings();
+
+enum SaveResult
+{
+    SAVE_OK,
+    SAVE_UNCHANGED, // такие уже лежат, во флеш не пишем
+    SAVE_REJECTED,  // не прошли проверку, старые на месте
+    SAVE_FAILED,    // не записались, старые на месте
+};
+// Проверяет и записывает /settings.json. Применяются после перезагрузки.
+SaveResult saveSettings(const char *json, size_t len, uint32_t *revision);
 // Переключает профиль и открывает страницу, на которой его оставили.
 void switchProfile(uint8_t profile);
 // Пишет профиль и страницы во флеш, когда они не менялись POSITION_SAVE_MS.

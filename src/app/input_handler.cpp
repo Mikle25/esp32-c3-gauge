@@ -142,7 +142,8 @@ static void menuSelect(unsigned long now)
     if (menuCursor == 0)      goToMenu(MENU_PROFILES);
     else if (menuCursor == 1) goToMenu(MENU_ERRORS);
     else if (menuCursor == 2) goToMenu(MENU_HEALTH);
-    else if (menuCursor == 3) runUpdateMode();    // не возвращается: выход через перезагрузку
+    else if (menuCursor == 3) runSyncMode();      // оба не возвращаются: выход через перезагрузку
+    else if (menuCursor == 4) runUpdateMode();
     else                      menuActive = false; // EXIT
     break;
 

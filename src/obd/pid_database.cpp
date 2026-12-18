@@ -9,7 +9,8 @@
 
 static OBDParameter params[MAX_TRACKED_PARAMS];
 static uint8_t trackedCount = 0;
-static uint8_t slotOf[B48_PID_DATA_DATA_COUNT]; // индекс в таблице -> слот в params, 0xFF — нет
+// Индекс PID: строка таблицы, а дальше — правки из настроек (замены и новые PID)
+static uint8_t slotOf[B48_PID_DATA_DATA_COUNT + gc::MAX_PID_OVERRIDES]; // индекс -> слот в params, 0xFF — нет
 static bool tableSorted = true;
 static OBDParameter *ambientParam = nullptr;
 
@@ -33,7 +34,7 @@ static bool isGaugePid(uint16_t pid)
 }
 
 // Индекс PID в таблице или -1. Таблица отсортирована по возрастанию (проверяется в init).
-static int findEntryIndex(uint16_t pid)
+static int findTableIndex(uint16_t pid)
 {
   if (tableSorted)
   {
@@ -57,10 +58,30 @@ static int findEntryIndex(uint16_t pid)
   return -1;
 }
 
-const bmw_pid_entry *findPidEntry(uint16_t pid)
+// Правка из настроек важнее строки таблицы
+static int findEntryIndex(uint16_t pid)
 {
-  int i = findEntryIndex(pid);
-  return i < 0 ? nullptr : &b48_pid_data_data[i];
+  const gc::Settings &s = deviceSettings();
+  for (uint8_t i = 0; i < s.overrideCount; i++)
+    if (s.overrides[i].pid == pid)
+      return B48_PID_DATA_DATA_COUNT + i;
+  return findTableIndex(pid);
+}
+
+static bmw_pid_entry entryAt(int i)
+{
+  if (i < (int)B48_PID_DATA_DATA_COUNT)
+    return b48_pid_data_data[i];
+  const gc::PidOverride &o = deviceSettings().overrides[i - B48_PID_DATA_DATA_COUNT];
+  return {o.pid, "", o.units, o.dataType, o.multiply, o.divide, o.add, o.label, o.decimals};
+}
+
+bool pidKnown(uint16_t pid, const gc::Settings &s)
+{
+  for (uint8_t i = 0; i < s.overrideCount; i++)
+    if (s.overrides[i].pid == pid)
+      return true;
+  return findTableIndex(pid) >= 0;
 }
 
 OBDParameter *findParamByPid(uint16_t pid)
@@ -84,7 +105,7 @@ OBDParameter *trackParam(uint16_t pid)
     return nullptr;
   }
 
-  const bmw_pid_entry &e = b48_pid_data_data[i];
+  const bmw_pid_entry e = entryAt(i); // строки внутри живут во флеше или в настройках
   OBDParameter &p = params[trackedCount];
   p.pid          = pid;
   p.label        = e.label;

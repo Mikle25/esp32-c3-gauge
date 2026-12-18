@@ -38,4 +38,20 @@ void wifiSeed()
   if (!wifiLoad(1, ssid2, pass2))
     wifiSave(1, WIFI2_SSID, WIFI2_PASS);
 #endif
+#ifdef DEVICE_KEY
+  if (deviceKey() != DEVICE_KEY) // ключ из локального файла главнее; одинаковый не пишем (износ флеша)
+    saveDeviceKey(DEVICE_KEY);
+#endif
+}
+
+String deviceKey()
+{
+  Preferences prefs;
+  return prefs.begin("cloud", true) ? prefs.getString("key", "") : String();
+}
+
+bool saveDeviceKey(const char *key)
+{
+  Preferences prefs;
+  return prefs.begin("cloud", false) && prefs.putString("key", key) > 0;
 }

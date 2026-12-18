@@ -13,6 +13,10 @@ constexpr uint8_t PROFILE_NAME_LEN = 16; // с завершающим нулём
 constexpr uint8_t PAGE_LABEL_LEN = 32;
 // Разных PID на всех страницах: слоты значений общие с тревогами и журналом
 constexpr uint8_t MAX_SETTINGS_PIDS = 40;
+constexpr uint8_t MAX_PID_OVERRIDES = 24;
+constexpr uint8_t PID_LABEL_LEN = 6;
+constexpr uint8_t PID_UNITS_LEN = 11;
+constexpr uint8_t PID_TYPE_LEN = 14; // "unsigned long"
 
 // Страница = до PAGE_PIDS значений на одном экране, 0x0000 = пусто
 struct Page
@@ -30,8 +34,21 @@ struct Profile
     uint8_t pageCount;
 };
 
+// Своя версия параметра из таблицы прошивки или новый параметр
+struct PidOverride
+{
+    uint16_t pid;
+    char label[PID_LABEL_LEN];
+    char units[PID_UNITS_LEN];
+    char dataType[PID_TYPE_LEN];
+    float multiply, divide, add;
+    uint8_t decimals;
+};
+
 struct Settings
 {
+    PidOverride overrides[MAX_PID_OVERRIDES];
+    uint8_t overrideCount;
     uint32_t revision;
     uint8_t profileCount;
     Profile profiles[MAX_PROFILES];

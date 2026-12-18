@@ -10,12 +10,14 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 HERE = Path(__file__).resolve().parent
 MAX_PROFILES, MAX_PAGES, PAGE_PIDS = 4, 12, 4
 MAX_DISTINCT_PIDS = 40
+MAX_OVERRIDES = 24
 MAX_BYTES = 16384
 
 # pids.csv и factory.json — копии из прошивки, их делает tools/gen_pids.py
 with (HERE / "pids.csv").open(encoding="utf-8-sig", newline="") as source:
     CATALOG = list(csv.DictReader(source))
 KNOWN_PIDS = {row["pid"] for row in CATALOG}
+DATA_TYPE_OF = {row["pid"]: row["data_type"] for row in CATALOG}
 FACTORY = json.loads((HERE / "factory.json").read_text(encoding="utf-8"))
 
 
@@ -63,9 +65,9 @@ class Profile(Strict):
 class PidOverride(Strict):
     """Своя версия параметра из таблицы или новый параметр."""
 
-    label: text(8)
+    label: text(5)
     description: str = Field(default="", max_length=120)
-    units: text(12, 0) = ""
+    units: text(10, 0) = ""
     data_type: Literal["BITFIELD", "unsigned char", "signed char", "unsigned int",
                        "signed int", "unsigned long", "signed long"]
     multiply: float
@@ -86,7 +88,7 @@ class Settings(Strict):
     schemaVersion: Literal[1]
     revision: int = Field(ge=0)
     profiles: Annotated[list[Profile], Field(min_length=1, max_length=MAX_PROFILES)]
-    pids: dict[Pid, PidOverride] = {}
+    pids: Annotated[dict[Pid, PidOverride], Field(max_length=MAX_OVERRIDES)] = {}
 
     def dump(self) -> bytes:
         data = self.model_dump(exclude_none=True)
@@ -101,6 +103,9 @@ class Settings(Strict):
         unknown = used - KNOWN_PIDS - set(self.pids)
         if unknown:
             raise ValueError(f"unknown PID: {', '.join(sorted(unknown))}")
+        retyped = sorted(pid for pid, item in self.pids.items() if DATA_TYPE_OF.get(pid, item.data_type) != item.data_type)
+        if retyped:  # длину ответа задаёт машина: с другим типом разбор запроса ломается
+            raise ValueError(f"data type of a table PID cannot change: {', '.join(retyped)}")
         if used & disabled:
             raise ValueError(f"disabled PID is used on a page: {', '.join(sorted(used & disabled))}")
         if len(used) > MAX_DISTINCT_PIDS:

@@ -85,6 +85,65 @@ void test_rejects_too_many_distinct_pids(void)
     TEST_ASSERT_FALSE(parse(json));
 }
 
+// настройки с одной страницей и блоком правок параметров
+static bool parseOverrides(const char *pids)
+{
+    static char json[4096];
+    snprintf(json, sizeof(json), "{\"schemaVersion\":1,\"profiles\":[{\"name\":\"A\",\"pages\":[{\"label\":\"X\",\"pids\":[\"4807\"]}]}],\"pids\":{%s}}", pids);
+    return parse(json);
+}
+
+#define OK_FIELDS "\"label\":\"NEW\",\"units\":\"bar\",\"data_type\":\"unsigned int\",\"multiply\":0.5,\"divide\":10,\"add\":-1,\"decimals\":2"
+
+void test_reads_pid_overrides(void)
+{
+    TEST_ASSERT_TRUE(parseOverrides("\"1234\":{" OK_FIELDS ",\"description\":\"d\",\"disabled\":false,\"checked\":true}"));
+    TEST_ASSERT_EQUAL(1, s.overrideCount);
+    const PidOverride &o = s.overrides[0];
+    TEST_ASSERT_EQUAL_HEX16(0x1234, o.pid);
+    TEST_ASSERT_EQUAL_STRING("NEW", o.label);
+    TEST_ASSERT_EQUAL_STRING("bar", o.units);
+    TEST_ASSERT_EQUAL_STRING("unsigned int", o.dataType);
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, o.multiply);
+    TEST_ASSERT_EQUAL_FLOAT(10.0f, o.divide);
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, o.add);
+    TEST_ASSERT_EQUAL(2, o.decimals);
+}
+
+void test_rejects_bad_overrides(void)
+{
+    TEST_ASSERT_FALSE(parseOverrides("\"12\":{" OK_FIELDS "}"));
+    TEST_ASSERT_FALSE(parseOverrides("\"0000\":{" OK_FIELDS "}"));
+    TEST_ASSERT_FALSE(parseOverrides("\"1234\":{\"label\":\"NEW\"}"));
+    const char *const base = "\"1234\":{\"label\":\"%s\",\"units\":\"%s\",\"data_type\":\"%s\",\"multiply\":1,\"divide\":%s,\"add\":0,\"decimals\":%s}";
+    const char *const bad[][5] = {
+        {"", "bar", "unsigned int", "1", "1"}, {"TOOLONG", "bar", "unsigned int", "1", "1"},
+        {"A", "01234567890", "unsigned int", "1", "1"}, {"A", "", "float", "1", "1"},
+        {"A", "", "unsigned int", "0", "1"}, {"A", "", "unsigned int", "\"1\"", "1"},
+        {"A", "", "unsigned int", "1", "7"}, {"A", "", "unsigned int", "1", "-1"}};
+    for (auto &b : bad)
+    {
+        char item[256];
+        snprintf(item, sizeof(item), base, b[0], b[1], b[2], b[3], b[4]);
+        TEST_ASSERT_FALSE_MESSAGE(parseOverrides(item), item);
+    }
+}
+
+void test_disabled_override_is_ignored(void)
+{
+    TEST_ASSERT_TRUE(parseOverrides("\"4300\":{" OK_FIELDS ",\"disabled\":true}"));
+    TEST_ASSERT_EQUAL(0, s.overrideCount);
+}
+
+void test_rejects_too_many_overrides(void)
+{
+    static char pids[3800];
+    size_t n = 0;
+    for (int i = 0; i <= MAX_PID_OVERRIDES; i++)
+        n += snprintf(pids + n, sizeof(pids) - n, "%s\"1%03d\":{" OK_FIELDS "}", i ? "," : "", i);
+    TEST_ASSERT_FALSE(parseOverrides(pids));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -94,5 +153,9 @@ int main(void)
     RUN_TEST(test_foreign_version);
     RUN_TEST(test_rejects_bad_content);
     RUN_TEST(test_rejects_too_many_distinct_pids);
+    RUN_TEST(test_reads_pid_overrides);
+    RUN_TEST(test_rejects_bad_overrides);
+    RUN_TEST(test_rejects_too_many_overrides);
+    RUN_TEST(test_disabled_override_is_ignored);
     return UNITY_END();
 }

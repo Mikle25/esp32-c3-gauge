@@ -3,12 +3,13 @@
 #include <Preferences.h>
 #include <memory>
 #include "config/timing_config.h"
+#include "config/update_config.h"
 #include "data/factory_settings.h"
 #include "hal/log.h"
 #include "obd/pid_database.h"
 
 static const char *const SETTINGS_PATH = "/settings.json";
-static constexpr size_t SETTINGS_MAX_BYTES = 16384; // максимум профилей и страниц с отступами
+static const char *const SETTINGS_TMP_PATH = "/settings.tmp";
 
 static gc::Settings settings;
 Profile *const profiles = settings.profiles;
@@ -21,18 +22,58 @@ static uint8_t lastPage[gc::MAX_PROFILES]; // страница, на котор�
 static uint64_t savedPosition = 0;         // то, что лежит во флеше: профиль и lastPage
 static_assert(gc::MAX_PROFILES == 4, "position is packed into 4 page bytes + profile byte");
 
-// Неизвестный PID ломает разбор всего запроса, поэтому такой файл не принимаем целиком.
-static bool allPidsKnown()
+const gc::Settings &deviceSettings() { return settings; }
+
+// Неизвестный PID ломает разбор всего запроса, поэтому такие настройки не принимаем целиком.
+static bool allPidsKnown(const gc::Settings &s)
 {
-    for (uint8_t i = 0; i < settings.profileCount; i++)
-        for (uint8_t j = 0; j < profiles[i].pageCount; j++)
-            for (uint16_t pid : profiles[i].pages[j].paramPids)
-                if (pid != 0 && !findPidEntry(pid))
+    for (uint8_t i = 0; i < s.profileCount; i++)
+        for (uint8_t j = 0; j < s.profiles[i].pageCount; j++)
+            for (uint16_t pid : s.profiles[i].pages[j].paramPids)
+                if (pid != 0 && !pidKnown(pid, s))
                 {
                     LOGW("CFG", "unknown PID %04X", pid);
                     return false;
                 }
     return true;
+}
+
+static bool sameAsFile(const char *json, size_t len)
+{
+    if (!LittleFS.exists(SETTINGS_PATH))
+        return false;
+    File f = LittleFS.open(SETTINGS_PATH, FILE_READ);
+    if (!f || f.size() != len)
+        return false;
+    for (size_t i = 0; i < len; i++)
+        if (f.read() != (uint8_t)json[i])
+            return false;
+    return true;
+}
+
+SaveResult saveSettings(const char *json, size_t len, uint32_t *revision)
+{
+    if (len == 0 || len > SETTINGS_MAX_BYTES)
+        return SAVE_REJECTED;
+    std::unique_ptr<gc::Settings> next(new (std::nothrow) gc::Settings); // в куче: для стека велика
+    if (!next)
+        return SAVE_FAILED;
+    if (!gc::parseSettings(json, len, *next) || !allPidsKnown(*next))
+        return SAVE_REJECTED;
+    *revision = next->revision;
+    if (sameAsFile(json, len))
+        return SAVE_UNCHANGED;
+
+    // сначала во временный файл: обрыв питания не испортит действующий
+    File f = LittleFS.open(SETTINGS_TMP_PATH, FILE_WRITE);
+    const bool written = f && f.write((const uint8_t *)json, len) == len;
+    f.close();
+    if (!written || !LittleFS.rename(SETTINGS_TMP_PATH, SETTINGS_PATH))
+    {
+        LittleFS.remove(SETTINGS_TMP_PATH);
+        return SAVE_FAILED;
+    }
+    return SAVE_OK;
 }
 
 static bool loadFromFile()
@@ -47,7 +88,7 @@ static bool loadFromFile()
         return false;
     }
     std::unique_ptr<char[]> buf(new (std::nothrow) char[len]);
-    if (!buf || f.read((uint8_t *)buf.get(), len) != len || !gc::parseSettings(buf.get(), len, settings) || !allPidsKnown())
+    if (!buf || f.read((uint8_t *)buf.get(), len) != len || !gc::parseSettings(buf.get(), len, settings) || !allPidsKnown(settings))
     {
         LOGW("CFG", "%s rejected", SETTINGS_PATH);
         return false;

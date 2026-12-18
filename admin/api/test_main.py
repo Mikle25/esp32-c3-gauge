@@ -135,10 +135,25 @@ def test_added_pid_can_be_used_and_disabled_cannot(admin):
     assert admin.post("/api/publish", json=settings).status_code == 422
 
 
-@pytest.mark.parametrize("bad", [{"divide": 0}, {"data_type": "float"}, {"decimals": 7}, {"label": ""}])
+@pytest.mark.parametrize("bad", [{"divide": 0}, {"data_type": "float"}, {"decimals": 7}, {"label": ""},
+                                 {"label": "TOOLONG"}, {"units": "0123456789x"}])
 def test_rejects_bad_pid_override(admin, bad):
     settings = factory()
     settings["pids"] = {"4300": override(**bad)}
+    assert admin.post("/api/publish", json=settings).status_code == 422
+
+
+def test_table_pid_keeps_its_data_type(admin):
+    settings = factory()
+    settings["pids"] = {"4300": override(data_type="unsigned int")}
+    assert admin.post("/api/publish", json=settings).status_code == 422
+    settings["pids"] = {"4300": override(data_type="unsigned char")}
+    assert admin.post("/api/publish", json=settings).status_code == 200
+
+
+def test_rejects_too_many_overrides(admin):
+    settings = factory()
+    settings["pids"] = {f"1{i:03d}": override() for i in range(25)}
     assert admin.post("/api/publish", json=settings).status_code == 422
 
 

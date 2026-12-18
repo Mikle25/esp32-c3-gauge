@@ -16,5 +16,5 @@ extern MenuScreen menuScreen;
 extern uint8_t menuCursor;
 extern uint8_t errorListCursor;
 
-constexpr uint8_t MAIN_MENU_COUNT = 5;
-extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, HEALTH, UPDATE, EXIT
+constexpr uint8_t MAIN_MENU_COUNT = 6;
+extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, HEALTH, SYNC, UPDATE, EXIT

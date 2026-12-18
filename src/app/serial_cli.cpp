@@ -27,6 +27,8 @@ static void printHelp()
   Serial.println("  wifi          list saved networks");
   Serial.println("  wifitest      scan, connect to saved networks, reboot");
   Serial.println("  cloudtest url GET https url via saved networks, reboot");
+  Serial.println("  devkey <key>  save device key for SYNC (empty: show if set)");
+  Serial.println("  sync          download settings from admin, reboot");
   Serial.println("  wifi1 n|pass  save network 1 (wifi2 - network 2) for UPDATE");
 }
 
@@ -102,6 +104,12 @@ static void runCommand(const char *cmd)
     runWifiTest();
   else if (!strncmp(cmd, "cloudtest https://", 18))
     runWifiTest(cmd + 10);
+  else if (!strcmp(cmd, "sync"))
+    runSyncTest();
+  else if (!strcmp(cmd, "devkey")) // сам ключ не печатаем
+    Serial.println(deviceKey().length() ? "device key is set" : "device key is not set");
+  else if (!strncmp(cmd, "devkey ", 7))
+    Serial.println(saveDeviceKey(cmd + 7) ? "saved" : "save failed");
   else if (!strncmp(cmd, "wifi1 ", 6))
     saveWifi(0, cmd + 6);
   else if (!strncmp(cmd, "wifi2 ", 6))

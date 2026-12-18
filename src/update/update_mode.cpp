@@ -10,6 +10,7 @@
 #include "ble/ble_transport.h"
 #include "config/timing_config.h"
 #include "config/update_config.h"
+#include "data/profiles.h"
 #include "gauge_core/manifest.h"
 #include "hal/log.h"
 #include "trip/trip_log.h"
@@ -260,6 +261,87 @@ void runWifiTest(const char *cloudUrl)
   ESP.restart();
 }
 
+// Скачивает настройки из админки и сохраняет. Возвращает строку для экрана.
+static String syncSettings(const String &key)
+{
+  WiFiClientSecure client;
+  client.setCACert(CLOUD_ROOT_CAS);
+  HTTPClient http;
+  if (!http.begin(client, String(ADMIN_URL) + "/api/device/settings"))
+    return "SYNC FAILED";
+  http.addHeader("Authorization", "Bearer " + key);
+  int code = http.GET();
+  LOGI("SYNC", "GET -> %d", code);
+  if (code == HTTP_CODE_UNAUTHORIZED)
+    return "BAD DEVICE KEY";
+  if (code == HTTP_CODE_NOT_FOUND)
+    return "NOTHING PUBLISHED";
+  if (code != HTTP_CODE_OK)
+    return "SERVER ERROR " + String(code);
+  if (http.getSize() > (int)SETTINGS_MAX_BYTES)
+    return "SETTINGS TOO BIG";
+  String body = http.getString(); // обрезанный ответ не пройдёт разбор JSON
+  http.end();
+
+  uint32_t revision = 0;
+  switch (saveSettings(body.c_str(), body.length(), &revision))
+  {
+  case SAVE_OK:        return "SAVED REVISION " + String(revision);
+  case SAVE_UNCHANGED: return "UP TO DATE, REV " + String(revision);
+  case SAVE_REJECTED:  return "BAD SETTINGS";
+  default:             return "SAVE FAILED";
+  }
+}
+
+// Общий вход в режим с Wi-Fi: выход только перезагрузкой
+static void enterWifiMode(const char *reason)
+{
+  // выход отсюда — перезагрузка: иначе только что обновлённую прошивку откатит загрузчик
+  esp_ota_mark_app_valid_cancel_rollback();
+  tripEnd(reason); // и сбросить буфер журнала
+  setCpuFrequencyMhz(CPU_UPDATE_MHZ);
+  bleRelease(); // TLS нужна память BLE
+}
+
+void runSyncMode()
+{
+  LOGI("SYNC", "enter");
+  enterWifiMode("sync");
+  const String key = deviceKey();
+  if (key.length() == 0)
+    fail("NO DEVICE KEY (USB)");
+  pickWifi();
+  showDisplayMessage("SYNCING...");
+  const String result = syncSettings(key);
+  LOGI("SYNC", "%s", result.c_str());
+  showDisplayMessage(result.c_str());
+  delay(SYNC_RESULT_MS);
+  ESP.restart();
+}
+
+void runSyncTest()
+{
+  const String key = deviceKey();
+  if (key.length() == 0)
+  {
+    Serial.println("no device key, use: devkey <key>");
+    return;
+  }
+  enterWifiMode("sync test");
+  static Network nets[UPDATE_MAX_NETWORKS];
+  uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
+  String result = "NO WIFI";
+  for (uint8_t i = 0; i < n; i++)
+    if (nets[i].slot >= 0 && connectSaved((uint8_t)nets[i].slot))
+    {
+      result = syncSettings(key);
+      break;
+    }
+  Serial.printf("sync: %s\nrebooting\n", result.c_str());
+  delay(500);
+  ESP.restart();
+}
+
 static void install(const char *version)
 {
   showDisplayMessage("PREPARING...");
@@ -293,11 +375,7 @@ static void install(const char *version)
 void runUpdateMode()
 {
   LOGI("UPDATE", "enter, installed %s", installedVersion());
-  // Пока новая прошивка не подтверждена, записать следующую нельзя; раз меню работает — подтверждаем
-  esp_ota_mark_app_valid_cancel_rollback();
-  tripEnd("update");
-  setCpuFrequencyMhz(CPU_UPDATE_MHZ); // выход из режима — всегда перезагрузка
-  bleRelease(); // TLS нужна память BLE
+  enterWifiMode("update");
 
   pickWifi();
 

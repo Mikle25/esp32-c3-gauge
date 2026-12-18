@@ -1,4 +1,5 @@
 #pragma once
+#include "gauge_core/settings.h"
 #include "gauge_core/uds.h"
 #include "obd/bmw_pid_entry.h"
 #include "obd/obd_types.h"
@@ -11,8 +12,8 @@
 // Остальные модули (здоровье, журнал) добавляют свои PID через trackParam() в своём init.
 void initObdDatabase();
 
-// Описание PID из таблицы (nullptr — такого PID нет в таблице)
-const bmw_pid_entry *findPidEntry(uint16_t pid);
+// Есть ли PID в таблице прошивки или среди правок настроек s
+bool pidKnown(uint16_t pid, const gc::Settings &s);
 
 // Состояние PID. Выделяет слот, если PID ещё не отслеживался; nullptr — нет в таблице или слоты кончились.
 OBDParameter *trackParam(uint16_t pid);

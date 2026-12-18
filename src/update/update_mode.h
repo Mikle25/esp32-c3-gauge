@@ -7,3 +7,8 @@ void runUpdateMode();
 // Команды "wifitest" и "cloudtest <url>": скан, подключение к каждой видимой сохранённой сети,
 // проверка манифеста (или ответа по url) и перезагрузка.
 void runWifiTest(const char *cloudUrl = nullptr);
+
+// Меню SYNC: настройки из админки. Блокирующий, выход перезагрузкой.
+void runSyncMode();
+// Команда "sync": то же без кнопок, через первую доступную сохранённую сеть.
+void runSyncTest();

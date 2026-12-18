@@ -113,7 +113,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `settings` | разбирает и проверяет файл настроек |
 | `smoothing`, `hex`, `data_type` | сглаживание и мелкие преобразования |
 
-## Админка — `admin/` (этап 3 из плана: вход по паролю, редактор профилей и параметров, публикация)
+## Админка — `admin/` (вход по паролю, редактор профилей и параметров, публикация; прибор забирает настройки пунктом SYNC)
 
 `web/` — интерфейс на Next.js, `api/` — сервер на Python (проверка настроек в `settings_model.py`: пределы те же, что в `lib/gauge_core/.../settings.h`, менять вместе). Имитатор устройства: `tools/device_emulator.py`. Запуск и Vercel: [admin/README.md](admin/README.md), план: [plan.md](.claude/work/web-admin/plan.md).
 Проверка связи с платы: консольная команда `cloudtest https://адрес`, сертификаты в `src/update/cloud_certs.h`.
@@ -189,7 +189,9 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | Страницы | следующая страница; в UPDATE — назад | — |
 | Меню | курсор вниз | открыть меню / выбрать |
 
-Меню: `PROFILES`, `ERRORS`, `HEALTH`, `UPDATE`, `EXIT`.
+Меню: `PROFILES`, `ERRORS`, `HEALTH`, `SYNC`, `UPDATE`, `EXIT`.
+
+`SYNC`: выбор Wi-Fi → настройки из админки → проверка → `/settings.json` → перезагрузка. Нужен ключ устройства (команда `devkey`). Адрес админки: `ADMIN_URL` в `update_config.h`.
 
 ### Память 4 МБ ([partitions.csv](partitions.csv))
 | Раздел | Размер | Зачем |
@@ -214,6 +216,8 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `rmtrips` | удалить поездки |
 | `wifi`, `wifi1 имя\|пароль`, `wifi2 …` | сохранённые сети |
 | `wifitest` | проверить Wi-Fi и GitHub без кнопок |
+| `devkey <ключ>` | сохранить ключ устройства для SYNC (без ключа: задан ли) |
+| `sync` | то же, что меню SYNC, без кнопок |
 
 ## Сборка, тесты, релиз
 

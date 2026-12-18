@@ -2,13 +2,13 @@ import { useState } from "react";
 
 const DATA_TYPES = ["BITFIELD", "unsigned char", "signed char", "unsigned int",
   "signed int", "unsigned long", "signed long"];
-const TEXT_FIELDS = [["label", "Подпись", 8], ["units", "Единицы", 12], ["description", "Описание", 120]];
+const TEXT_FIELDS = [["label", "Подпись", 5], ["units", "Единицы", 10], ["description", "Описание", 120]];
 const NUMBER_FIELDS = [["multiply", "Умножить на"], ["divide", "Разделить на"], ["add", "Прибавить"], ["decimals", "Знаков после точки"]];
 const LIMIT = 50;
 
 const blank = { label: "NEW", units: "", description: "", data_type: "unsigned int", multiply: 1, divide: 1, add: 0, decimals: 1 };
 
-function Editor({ pid, record, onSave, onCancel }) {
+function Editor({ pid, record, fromTable, onSave, onCancel }) {
   // в нескольких строках таблицы единицы с испорченными символами, а экран понимает только латиницу
   const [form, setForm] = useState(() => ({ ...record, units: (record.units || "").replace("Âµ", "u").replace("Â²", "^2") }));
   const set = (name, value) => setForm({ ...form, [name]: value });
@@ -28,7 +28,7 @@ function Editor({ pid, record, onSave, onCancel }) {
       {TEXT_FIELDS.map(([name, title, max]) => (
         <p key={name}><label>{title} <input maxLength={max} value={form[name]} onChange={(e) => set(name, e.target.value)} /></label></p>
       ))}
-      <p><label>Тип данных <select value={form.data_type} onChange={(e) => set("data_type", e.target.value)}>
+      <p><label>Тип данных <select value={form.data_type} disabled={fromTable} onChange={(e) => set("data_type", e.target.value)}>
         {DATA_TYPES.map((type) => <option key={type}>{type}</option>)}
       </select></label></p>
       {NUMBER_FIELDS.map(([name, title]) => (
@@ -68,7 +68,7 @@ export default function Pids({ settings, catalog, onChange }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 32 }}>
       <section>
-        <p>Правки параметров прибор начнёт применять после добавления кнопки SYNC.</p>
+        <p>Правки прибор получит при следующем SYNC. Не больше 24 параметров.</p>
         <p><label>Поиск <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="номер, подпись или описание" /></label></p>
         <form onSubmit={(e) => { e.preventDefault(); setSelected(newPid.toUpperCase()); setNewPid(""); }}>
           <label>Новый PID <input value={newPid} onChange={(e) => setNewPid(e.target.value)} pattern="[0-9A-Fa-f]{4}" required size={6} /></label>{" "}
@@ -87,7 +87,7 @@ export default function Pids({ settings, catalog, onChange }) {
           ))}
         </ul>
       </section>
-      {selected && <Editor key={selected} pid={selected} record={current} onSave={save} onCancel={() => setSelected("")} />}
+      {selected && <Editor key={selected} pid={selected} record={current} fromTable={inCatalog.has(selected)} onSave={save} onCancel={() => setSelected("")} />}
     </div>
   );
 }
