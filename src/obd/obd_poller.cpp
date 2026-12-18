@@ -40,6 +40,12 @@ bool obdLinkLost() { return consecutiveTimeouts >= MAX_LINK_TIMEOUTS; }
 void resetLinkMonitor() { consecutiveTimeouts = 0; }
 const ObdStats &obdStats() { return stats; }
 
+void pollerSetRecording(const uint16_t *pids, uint8_t n, uint32_t periodMs)
+{
+  if (!sched.setRecording(pids, n, periodMs))
+    LOGE("POLL", "watch list is full, some recorded PIDs will be empty");
+}
+
 void pollerInit()
 {
   sched.begin(WATCH_EVERY_N);

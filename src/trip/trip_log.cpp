@@ -5,8 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "app/device_state.h"
-#include "config/obd_config.h"
 #include "config/trip_config.h"
+#include "data/profiles.h"
+#include "gauge_core/csv_row.h"
 #include "gauge_core/trip_stats.h"
 #include "health/health_monitor.h"
 #include "obd/engine_state.h"
@@ -14,22 +15,32 @@
 #include "obd/pid_database.h"
 
 static const char *const TRIP_DIR = "/trips";
+static constexpr size_t MAX_RECORD_PIDS = gc::MAX_LOG_PIDS;
 
 static bool fsOk = false;
 static bool active = false;
+static bool endedFull = false; // последняя запись остановилась из-за нехватки места
 static uint32_t tripId = 0;
 static uint32_t startMs = 0;
 static uint32_t lastStatMs = 0, lastSampleMs = 0, lastFlushMs = 0, lastSummaryMs = 0;
 static uint32_t offSinceMs = 0, lostSinceMs = 0; // 0 — не отсчитывается
+static bool sawRunning = false; // двигатель работал во время записи: на стенде с одним зажиганием не останавливаем
 static uint32_t sampleCount = 0;
 
-static gc::TripPidStat pidStats[TRIP_PID_COUNT];
-static char csvBuf[4096]; // вмещает все строки за TRIP_FLUSH_MS
+// Что пишется: копия настроек на момент старта, чтобы запись не менялась на ходу
+static uint16_t recPids[MAX_RECORD_PIDS];
+static uint8_t recCount = 0;
+static uint32_t recIntervalMs = 0;
+
+static gc::TripPidStat pidStats[MAX_RECORD_PIDS];
+static char csvBuf[4096]; // вмещает строки между сбросами на флеш
 static size_t csvLen = 0;
 static char jsonBuf[2048];
 
 bool tripActive() { return active; }
 uint32_t tripCurrentId() { return active ? tripId : 0; }
+uint32_t tripElapsedS() { return active ? (millis() - startMs) / 1000 : 0; }
+bool tripStorageFull() { return endedFull; }
 
 // ---------- пути и файлы ----------
 static void tripPath(char *buf, size_t sz, uint32_t id, const char *ext)
@@ -92,52 +103,23 @@ static void removeTrip(uint32_t id)
 
 static uint32_t fsFreeBytes() { return (uint32_t)(LittleFS.totalBytes() - LittleFS.usedBytes()); }
 
-// Удаляет самые старые поездки, пока журнал больше лимита или на разделе мало места
-static void pruneTrips(uint32_t keepId)
-{
-  static TripFile files[MAX_SCAN_FILES];
-  for (int guard = 0; guard < 64; guard++)
-  {
-    size_t n = scanTripFiles(files, MAX_SCAN_FILES);
-    uint32_t total = 0;
-    bool haveOld = false;
-    uint32_t oldest = 0;
-    for (size_t i = 0; i < n; i++)
-    {
-      total += files[i].size;
-      if (files[i].id == keepId)
-        continue;
-      if (!haveOld || files[i].id < oldest)
-      {
-        oldest = files[i].id;
-        haveOld = true;
-      }
-    }
-    if ((total <= TRIP_MAX_BYTES && fsFreeBytes() >= TRIP_MIN_FREE_BYTES) || !haveOld)
-      return;
-    LOGI("TRIP", "pruning trip %lu (log %lu B, free %lu B)", (unsigned long)oldest, (unsigned long)total,
-         (unsigned long)fsFreeBytes());
-    removeTrip(oldest);
-  }
-}
+static bool storageLow(uint32_t minFree) { return fsFreeBytes() < minFree; }
 
 // ---------- запись ----------
-static void flushCsv()
+// false — данные не записались (запись надо остановить)
+static bool flushCsv()
 {
   if (csvLen == 0)
-    return;
+    return true;
   char p[32];
   tripPath(p, sizeof(p), tripId, "csv");
   File f = LittleFS.open(p, FILE_APPEND);
-  if (!f)
-  {
-    LOGE("TRIP", "cannot append to %s", p);
-    csvLen = 0;
-    return;
-  }
-  f.write((const uint8_t *)csvBuf, csvLen);
+  const bool ok = f && f.write((const uint8_t *)csvBuf, csvLen) == csvLen;
   f.close();
+  if (!ok)
+    LOGE("TRIP", "cannot append %u bytes to %s", (unsigned)csvLen, p);
   csvLen = 0;
+  return ok;
 }
 
 static void writeSummary(uint32_t nowMs, bool finished)
@@ -159,7 +141,7 @@ static void writeSummary(uint32_t nowMs, bool finished)
   info.sampleCount = sampleCount;
   info.finished = finished;
 
-  size_t n = gc::buildTripSummaryJson(jsonBuf, sizeof(jsonBuf), info, pidStats, TRIP_PID_COUNT, alerts, na);
+  size_t n = gc::buildTripSummaryJson(jsonBuf, sizeof(jsonBuf), info, pidStats, recCount, alerts, na);
   if (n == 0)
   {
     LOGE("TRIP", "summary does not fit in %u bytes", (unsigned)sizeof(jsonBuf));
@@ -177,41 +159,52 @@ static void writeSummary(uint32_t nowMs, bool finished)
   f.close();
 }
 
-static bool pidFresh(const OBDParameter *p, uint32_t pollMs, uint32_t nowMs)
+// Значение в строку попадает, только если оно свежее: иначе пустая ячейка вместо старого числа
+static bool pidFresh(const OBDParameter *p, uint32_t nowMs)
 {
-  if (!p || !p->hasValue)
-    return false;
-  uint32_t maxAge = 3 * pollMs;
-  if (maxAge < 10000)
-    maxAge = 10000;
-  return paramAgeMs(*p, nowMs) <= maxAge;
+  return p && p->hasValue && paramAgeMs(*p, nowMs) <= 2 * recIntervalMs;
 }
 
-static uint32_t retryStartAtMs = 0; // после неудачного старта (ФС) не пытаемся чаще раза в 30 с
-
-static void startTrip(uint32_t nowMs)
+// nullptr — запись началась, иначе причина для экрана
+const char *tripStart(uint32_t nowMs)
 {
-  if (retryStartAtMs != 0 && (int32_t)(nowMs - retryStartAtMs) < 0)
-    return;
-  retryStartAtMs = 0;
+  if (active)
+    return nullptr;
+  if (!fsOk)
+    return "NO STORAGE";
+  if (deviceState != STATE_ACTIVE)
+    return "NO LINK";
+  if (storageLow(TRIP_MIN_FREE_BYTES + TRIP_START_FREE_BYTES))
+    return "STORAGE FULL";
+
+  const gc::LogConfig &log = deviceSettings().log;
+  recCount = 0;
+  for (uint8_t i = 0; i < log.count && recCount < MAX_RECORD_PIDS; i++)
+    if (const OBDParameter *p = findParamByPid(log.pids[i]))
+    {
+      recPids[recCount] = log.pids[i];
+      pidStats[recCount].name = p->label;
+      pidStats[recCount].pid = log.pids[i];
+      pidStats[recCount].stat.reset();
+      recCount++;
+    }
+  if (recCount == 0)
+    return "NO PARAMS";
+  recIntervalMs = log.intervalMs;
 
   Preferences prefs;
-  uint32_t id = 1;
-  if (prefs.begin("trip", false))
-  {
-    id = prefs.getUInt("next", 1);
-    prefs.putUInt("next", id + 1);
-    prefs.end();
-  }
-  pruneTrips(0);
+  if (!prefs.begin("trip", false))
+    return "NVS ERROR"; // без счётчика номер запишется поверх старого файла
+  const uint32_t id = prefs.getUInt("next", 1);
+  prefs.putUInt("next", id + 1);
+  prefs.end();
 
   tripId = id;
   startMs = lastStatMs = lastSampleMs = lastFlushMs = lastSummaryMs = nowMs;
   offSinceMs = lostSinceMs = 0;
+  sawRunning = false;
   sampleCount = 0;
   csvLen = 0;
-  for (size_t i = 0; i < TRIP_PID_COUNT; i++)
-    pidStats[i].stat.reset();
   healthResetStats();
 
   char p[32];
@@ -220,20 +213,23 @@ static void startTrip(uint32_t nowMs)
   if (!f)
   {
     LOGE("TRIP", "cannot create %s", p);
-    retryStartAtMs = nowMs + 30000;
-    return;
+    return "FILE ERROR";
   }
-  f.print("t_s");
-  for (size_t i = 0; i < TRIP_PID_COUNT; i++)
+  f.print("t_ms");
+  for (uint8_t i = 0; i < recCount; i++)
   {
     f.print(',');
-    f.print(TRIP_PIDS[i].name);
+    f.print(pidStats[i].name);
   }
   f.print('\n');
   f.close();
 
   active = true;
-  LOGI("TRIP", "trip %lu started", (unsigned long)tripId);
+  endedFull = false;
+  pollerSetRecording(recPids, recCount, recIntervalMs);
+  LOGI("TRIP", "record %lu started: %u PIDs every %lu ms", (unsigned long)tripId, (unsigned)recCount,
+       (unsigned long)recIntervalMs);
+  return nullptr;
 }
 
 void tripEnd(const char *reason)
@@ -242,60 +238,41 @@ void tripEnd(const char *reason)
     return;
   uint32_t nowMs = millis();
   active = false;
+  pollerSetRecording(nullptr, 0, 0);
   flushCsv();
-  uint32_t durationS = (nowMs - startMs) / 1000;
-  if (durationS < TRIP_MIN_KEEP_S)
+  if (sampleCount == 0)
   {
     removeTrip(tripId);
-    LOGI("TRIP", "trip %lu discarded (%lu s < %lu s): %s", (unsigned long)tripId, (unsigned long)durationS,
-         (unsigned long)TRIP_MIN_KEEP_S, reason);
+    LOGI("TRIP", "record %lu empty, removed: %s", (unsigned long)tripId, reason);
     return;
   }
   writeSummary(nowMs, true);
-  LOGI("TRIP", "trip %lu finished after %lu s (%lu samples): %s", (unsigned long)tripId, (unsigned long)durationS,
-       (unsigned long)sampleCount, reason);
+  LOGI("TRIP", "record %lu finished after %lu s (%lu rows): %s", (unsigned long)tripId,
+       (unsigned long)((nowMs - startMs) / 1000), (unsigned long)sampleCount, reason);
 }
 
 void tripInit()
 {
-  for (size_t i = 0; i < TRIP_PID_COUNT; i++)
-  {
-    pidStats[i].name = TRIP_PIDS[i].name;
-    pidStats[i].pid = TRIP_PIDS[i].pid;
-  }
-
   fsOk = LittleFS.begin(true);
   if (!fsOk)
   {
-    LOGE("TRIP", "LittleFS mount failed: trip log disabled");
+    LOGE("TRIP", "LittleFS mount failed: record disabled");
     return;
   }
   if (!LittleFS.exists(TRIP_DIR))
     LittleFS.mkdir(TRIP_DIR);
-
-  for (size_t i = 0; i < TRIP_PID_COUNT; i++)
-    pollerAddWatch(TRIP_PIDS[i].pid, TRIP_PIDS[i].pollMs);
-
-  pruneTrips(0);
-  LOGI("TRIP", "log ready: %lu of %lu bytes used", (unsigned long)LittleFS.usedBytes(), (unsigned long)LittleFS.totalBytes());
+  LOGI("TRIP", "storage: %lu of %lu bytes used", (unsigned long)LittleFS.usedBytes(), (unsigned long)LittleFS.totalBytes());
 }
 
 void tripTick(uint32_t nowMs)
 {
-  if (!fsOk)
+  if (!fsOk || !active)
     return;
 
   const bool linkOk = (deviceState == STATE_ACTIVE);
   const EngineState es = engineState(nowMs);
 
-  if (!active)
-  {
-    if (linkOk && es == ENGINE_RUNNING)
-      startTrip(nowMs);
-    return;
-  }
-
-  // конец поездки: связи нет или двигатель заглушен дольше TRIP_END_AFTER_MS
+  // конец записи: связи нет или двигатель заглушен дольше TRIP_END_AFTER_MS
   if (linkOk)
     lostSinceMs = 0;
   else if (lostSinceMs == 0)
@@ -309,7 +286,9 @@ void tripTick(uint32_t nowMs)
     return;
   }
 
-  if (linkOk && es == ENGINE_OFF)
+  if (es == ENGINE_RUNNING)
+    sawRunning = true;
+  if (linkOk && es == ENGINE_OFF && sawRunning)
   {
     if (offSinceMs == 0)
     {
@@ -328,41 +307,48 @@ void tripTick(uint32_t nowMs)
   if (nowMs - lastStatMs >= TRIP_STAT_MS)
   {
     lastStatMs = nowMs;
-    for (size_t i = 0; i < TRIP_PID_COUNT; i++)
+    for (uint8_t i = 0; i < recCount; i++)
     {
-      const OBDParameter *p = findParamByPid(TRIP_PIDS[i].pid);
-      if (pidFresh(p, TRIP_PIDS[i].pollMs, nowMs))
-        pidStats[i].stat.add(paramDisplayValue(*p));
+      const OBDParameter *p = findParamByPid(recPids[i]);
+      if (pidFresh(p, nowMs))
+        pidStats[i].stat.add(paramDisplayValue(*p, false));
     }
   }
 
-  if (nowMs - lastSampleMs >= TRIP_SAMPLE_MS)
+  if (nowMs - lastSampleMs >= recIntervalMs)
   {
-    lastSampleMs = nowMs;
-    if (sizeof(csvBuf) - csvLen < 160)
-      flushCsv();
-    int n = snprintf(csvBuf + csvLen, sizeof(csvBuf) - csvLen, "%lu", (unsigned long)((nowMs - startMs) / 1000));
-    if (n > 0)
-      csvLen += (size_t)n;
-    for (size_t i = 0; i < TRIP_PID_COUNT; i++)
+    lastSampleMs += recIntervalMs; // без накопления ошибки периода
+    if (nowMs - lastSampleMs >= recIntervalMs)
+      lastSampleMs = nowMs; // сильно опоздали (долгий вызов): не догоняем пачкой строк
+    float values[MAX_RECORD_PIDS];
+    bool have[MAX_RECORD_PIDS];
+    for (uint8_t i = 0; i < recCount; i++)
     {
-      const OBDParameter *p = findParamByPid(TRIP_PIDS[i].pid);
-      if (pidFresh(p, TRIP_PIDS[i].pollMs, nowMs))
-        n = snprintf(csvBuf + csvLen, sizeof(csvBuf) - csvLen, ",%.2f", (double)paramDisplayValue(*p));
-      else
-        n = snprintf(csvBuf + csvLen, sizeof(csvBuf) - csvLen, ",");
-      if (n > 0)
-        csvLen += (size_t)n;
+      const OBDParameter *p = findParamByPid(recPids[i]);
+      have[i] = pidFresh(p, nowMs);
+      values[i] = have[i] ? paramDisplayValue(*p, false) : 0;
     }
-    if (csvLen < sizeof(csvBuf) - 1)
-      csvBuf[csvLen++] = '\n';
-    sampleCount++;
+    if (sizeof(csvBuf) - csvLen < TRIP_ROW_MAX && !flushCsv())
+    {
+      endedFull = true;
+      tripEnd("write error");
+      return;
+    }
+    const size_t n = gc::csvRow(csvBuf + csvLen, sizeof(csvBuf) - csvLen, nowMs - startMs, values, have, recCount);
+    csvLen += n;
+    if (n > 0)
+      sampleCount++;
   }
 
   if (nowMs - lastFlushMs >= TRIP_FLUSH_MS)
   {
     lastFlushMs = nowMs;
-    flushCsv();
+    if (!flushCsv() || storageLow(TRIP_MIN_FREE_BYTES)) // неотправленное само не удаляется: запись останавливается
+    {
+      endedFull = true;
+      tripEnd("storage full");
+      return;
+    }
   }
   if (nowMs - lastSummaryMs >= TRIP_SUMMARY_MS)
   {

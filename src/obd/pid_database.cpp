@@ -120,6 +120,7 @@ OBDParameter *trackParam(uint16_t pid)
   p.smoothTauMs  = (pid == AMBIENT_PID || p.dataType == gc::DT_BITFIELD) ? 0 : SMOOTH_TAU_MS;
   p.hasValue     = false;
   p.value        = 0;
+  p.raw          = 0;
   p.lastUpdateMs = 0;
   p.okCount = p.missCount = 0;
   p.lastReqMs    = 0;
@@ -159,6 +160,8 @@ void initObdDatabase()
       }
     }
 
+  for (uint8_t i = 0; i < deviceSettings().log.count; i++) // PID журнала
+    trackParam(deviceSettings().log.pids[i]);
   trackParam(AMBIENT_PID);
   trackParam(RPM_PID);
   LOGI("PID", "table=%u PIDs, tracked=%u (of %u slots), %u B RAM", (unsigned)B48_PID_DATA_DATA_COUNT,
@@ -174,6 +177,7 @@ uint32_t paramAgeMs(const OBDParameter &p, uint32_t nowMs)
 
 void paramApplyValue(OBDParameter &p, float newVal, uint32_t nowMs)
 {
+  p.raw = newVal;
   if (p.hasValue)
     p.value = gc::smoothStep(p.value, newVal, (uint32_t)(nowMs - p.lastUpdateMs), p.smoothTauMs);
   else
@@ -183,15 +187,16 @@ void paramApplyValue(OBDParameter &p, float newVal, uint32_t nowMs)
 }
 
 // Значение для показа: для gauge-PID вычитается атмосферное давление (если оно уже получено)
-float paramDisplayValue(const OBDParameter &param)
+float paramDisplayValue(const OBDParameter &param, bool smoothed)
 {
+  const float value = smoothed ? param.value : param.raw;
   if (!param.gauge)
-    return param.value;
+    return value;
   if (!ambientParam)
     ambientParam = findParamByPid(AMBIENT_PID);
   if (!ambientParam || !ambientParam->hasValue)
-    return param.value;
-  return param.value - ambientParam->value;
+    return value;
+  return value - ambientParam->value;
 }
 
 bool pidDidLookup(uint16_t did, gc::DidInfo *out, void *)

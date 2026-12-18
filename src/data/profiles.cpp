@@ -27,6 +27,12 @@ const gc::Settings &deviceSettings() { return settings; }
 // Неизвестный PID ломает разбор всего запроса, поэтому такие настройки не принимаем целиком.
 static bool allPidsKnown(const gc::Settings &s)
 {
+    for (uint8_t i = 0; i < s.log.count; i++)
+        if (!pidKnown(s.log.pids[i], s))
+        {
+            LOGW("CFG", "unknown log PID %04X", s.log.pids[i]);
+            return false;
+        }
     for (uint8_t i = 0; i < s.profileCount; i++)
         for (uint8_t j = 0; j < s.profiles[i].pageCount; j++)
             for (uint16_t pid : s.profiles[i].pages[j].paramPids)

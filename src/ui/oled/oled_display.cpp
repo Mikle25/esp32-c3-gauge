@@ -8,6 +8,7 @@
 #include "data/profiles.h"
 #include "obd/dtc.h"
 #include "obd/pid_database.h"
+#include "trip/trip_log.h"
 #include <Arduino.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
@@ -68,6 +69,13 @@ static const unsigned char *getStatusIcon()
     default:
         return icon_search;
     }
+}
+
+// Идёт запись журнала: мигающая точка левее значка связи и тревоги
+static void drawRecordDot()
+{
+    if (tripActive() && blinkPhaseOn())
+        display.fillCircle(SCREEN_WIDTH - 24, 3, 3, SSD1306_WHITE);
 }
 
 // Индикатор связи — правый верхний угол (8x8)
@@ -351,7 +359,16 @@ static void drawMenuMain()
     display.print("MENU");
     display.drawLine(0, 9, 128, 9, SSD1306_WHITE);
 
-    drawRows(mainMenuItems, MAIN_MENU_COUNT, menuCursor);
+    // RECORD по состоянию: идёт запись — "STOP" и время, кончилось место — пометка
+    char record[16];
+    if (tripActive())
+        snprintf(record, sizeof(record), "STOP %02lu:%02lu", (unsigned long)(tripElapsedS() / 60 % 100), (unsigned long)(tripElapsedS() % 60));
+    else
+        snprintf(record, sizeof(record), tripStorageFull() ? "RECORD (FULL)" : "RECORD");
+    const char *items[MAIN_MENU_COUNT];
+    for (uint8_t i = 0; i < MAIN_MENU_COUNT; i++)
+        items[i] = (i == MENU_RECORD) ? record : mainMenuItems[i];
+    drawRows(items, MAIN_MENU_COUNT, menuCursor);
 }
 
 static void drawMenuProfiles()
@@ -585,6 +602,7 @@ static void drawFrame()
     {
         drawOverlay();
         drawLinkIcon();
+        drawRecordDot();
         drawAlert();
         present();
         return;
@@ -621,6 +639,7 @@ static void drawFrame()
     }
 
     drawLinkIcon();
+    drawRecordDot();
     drawAlert();
     present();
 }

@@ -45,7 +45,8 @@ def logout(response: Response) -> dict:
 @app.get("/api/settings", dependencies=[Depends(auth.require_admin)])
 def current_settings() -> dict:
     data = store().latest()
-    return json.loads(data) if data else FACTORY
+    # опубликованное до появления журнала не содержит log
+    return {"log": FACTORY["log"], **json.loads(data)} if data else FACTORY
 
 
 @app.get("/api/pids", dependencies=[Depends(auth.require_admin)])

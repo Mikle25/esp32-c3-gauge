@@ -144,6 +144,51 @@ void test_rejects_too_many_overrides(void)
     TEST_ASSERT_FALSE(parseOverrides(pids));
 }
 
+static bool parseLog(const char *log)
+{
+    static char json[1024];
+    snprintf(json, sizeof(json), "{\"schemaVersion\":1,\"profiles\":[{\"name\":\"A\",\"pages\":[{\"label\":\"X\",\"pids\":[\"4807\"]}]}],\"log\":%s}", log);
+    return parse(json);
+}
+
+void test_log_defaults_when_absent_and_matches_factory(void)
+{
+    TEST_ASSERT_TRUE(parsePage("{\"label\":\"X\",\"pids\":[\"4807\"]}")); // без "log"
+    TEST_ASSERT_EQUAL(8, s.log.count);
+    TEST_ASSERT_EQUAL_UINT32(1500, s.log.intervalMs);
+    LogConfig fromDefaults = s.log;
+    TEST_ASSERT_TRUE(parse(FACTORY_SETTINGS)); // в заводском файле то же самое, записанное явно
+    TEST_ASSERT_EQUAL_MEMORY(&fromDefaults, &s.log, sizeof(LogConfig));
+}
+
+void test_reads_log(void)
+{
+    TEST_ASSERT_TRUE(parseLog("{\"pids\":[\"4300\",\"5822\"],\"intervalMs\":500}"));
+    TEST_ASSERT_EQUAL(2, s.log.count);
+    TEST_ASSERT_EQUAL_HEX16(0x5822, s.log.pids[1]);
+    TEST_ASSERT_EQUAL_UINT32(500, s.log.intervalMs);
+}
+
+void test_rejects_bad_log(void)
+{
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[],\"intervalMs\":1000}"));
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"4300\",\"4300\"],\"intervalMs\":1000}"));
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"0000\"],\"intervalMs\":1000}"));
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"4300\"]}"));
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"4300\"],\"intervalMs\":199}"));
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"4300\"],\"intervalMs\":60001}"));
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"4300\"],\"intervalMs\":\"1000\"}"));
+    // 9 параметров, 8 максимум
+    TEST_ASSERT_FALSE(parseLog("{\"pids\":[\"1001\",\"1002\",\"1003\",\"1004\",\"1005\",\"1006\",\"1007\",\"1008\",\"1009\"],\"intervalMs\":5000}"));
+    // 8 параметров нужны 4 запроса и ещё один остаётся тревогам: быстрее 1250 мс не успеть
+    const char *eight = "[\"1001\",\"1002\",\"1003\",\"1004\",\"1005\",\"1006\",\"1007\",\"1008\"]";
+    char log[200];
+    snprintf(log, sizeof(log), "{\"pids\":%s,\"intervalMs\":1249}", eight);
+    TEST_ASSERT_FALSE(parseLog(log));
+    snprintf(log, sizeof(log), "{\"pids\":%s,\"intervalMs\":1250}", eight);
+    TEST_ASSERT_TRUE(parseLog(log));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -157,5 +202,8 @@ int main(void)
     RUN_TEST(test_rejects_bad_overrides);
     RUN_TEST(test_rejects_too_many_overrides);
     RUN_TEST(test_disabled_override_is_ignored);
+    RUN_TEST(test_log_defaults_when_absent_and_matches_factory);
+    RUN_TEST(test_reads_log);
+    RUN_TEST(test_rejects_bad_log);
     return UNITY_END();
 }

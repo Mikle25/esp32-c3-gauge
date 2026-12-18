@@ -36,6 +36,11 @@ public:
     uint16_t watchPid(size_t i) const { return w_[i].pid; }
     uint32_t watchPeriod(size_t i) const { return w_[i].periodMs; }
 
+    // Запись журнала: перечисленные PID опрашиваются с периодом periodMs (даже если их нет в наблюдении),
+    // а страница получает запрос, только когда ничего из наблюдения не просрочено. n == 0 или periodMs == 0 — запись окончена.
+    // false — список наблюдения заполнен, часть PID не добавилась.
+    bool setRecording(const uint16_t *pids, uint8_t n, uint32_t periodMs);
+
     // Новая страница/профиль: опрос страницы с начала
     void resetPage() { pageGroup_ = 0; }
     // Новое подключение: всё наблюдение «просрочено», первым же тактом опрашивается
@@ -52,12 +57,17 @@ private:
     {
         uint16_t pid;
         uint32_t periodMs;
+        uint32_t recordMs;  // период на время записи, 0 — не записывается
         uint32_t lastOkMs;  // kNever — ещё не получали
         uint32_t lastReqMs; // kNever — ещё не запрашивали
         bool everOk;
         bool everReq;
     };
 
+    static uint32_t effectivePeriod(const Watch &w)
+    {
+        return (w.recordMs != 0 && w.recordMs < w.periodMs) ? w.recordMs : w.periodMs;
+    }
     bool isDue(const Watch &w, uint32_t nowMs, uint32_t *overdue) const;
 
     Watch w_[kMaxWatch];
@@ -65,5 +75,6 @@ private:
     uint8_t watchEveryN_;
     uint8_t ticksSinceWatch_;
     uint8_t pageGroup_;
+    bool recording_ = false;
 };
 } // namespace gc

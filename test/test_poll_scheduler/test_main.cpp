@@ -157,6 +157,78 @@ void test_resetAll_makes_everything_due_again(void)
     TEST_ASSERT_TRUE(r.watch);
 }
 
+void test_recording_polls_listed_pids_at_their_period_and_stops(void)
+{
+    PollScheduler s;
+    s.begin(3);
+    s.addWatch(0x4300, 5000); // уже в наблюдении: запись ускоряет, но не отнимает
+    const uint16_t rec[] = {0x4300, 0x4A9D, 0x5807};
+    PollRequest r;
+
+    TEST_ASSERT_TRUE(s.setRecording(rec, 3, 1000));
+    TEST_ASSERT_EQUAL_UINT32(3, s.watchCount());
+    TEST_ASSERT_TRUE(s.next(0, PAGE3, 3, &r));
+    TEST_ASSERT_TRUE(r.watch); // просроченное наблюдение идёт сразу, без очереди страниц
+    for (uint8_t i = 0; i < 3; i++)
+        s.noteOk(rec[i], 0);
+    s.next(100, PAGE3, 3, &r);
+    TEST_ASSERT_FALSE(r.watch); // записанные только что получены: страница занимает канал
+    s.next(900, PAGE3, 3, &r);
+    TEST_ASSERT_FALSE(r.watch);
+    TEST_ASSERT_TRUE(s.next(1000, PAGE3, 3, &r));
+    TEST_ASSERT_TRUE(r.watch); // период 1000 мс прошёл
+
+    TEST_ASSERT_TRUE(s.setRecording(nullptr, 0, 0)); // конец записи
+    for (uint8_t i = 0; i < 3; i++)
+        s.noteOk(rec[i], 2000);
+    for (uint32_t t = 2100; t < 4100; t += 100) // 4300 снова раз в 5 с, остальные не опрашиваются
+    {
+        s.next(t, PAGE3, 3, &r);
+        TEST_ASSERT_FALSE(r.watch);
+    }
+}
+
+void test_record_only_pid_is_not_polled_after_reconnect_without_recording(void)
+{
+    PollScheduler s;
+    s.begin(3);
+    const uint16_t rec[] = {0x4A9D};
+    PollRequest r;
+    s.setRecording(rec, 1, 1000);
+    s.setRecording(nullptr, 0, 0);
+    s.resetAll();
+    TEST_ASSERT_TRUE(s.next(0, PAGE3, 3, &r));
+    TEST_ASSERT_FALSE(r.watch);
+}
+
+// Канал загружен записью почти полностью: PID с редким периодом (тревоги) всё равно опрашиваются вовремя
+void test_recording_does_not_starve_slow_watch(void)
+{
+    PollScheduler s;
+    s.begin(3);
+    s.addWatch(0x586F, 5000); // как правило здоровья
+    const uint16_t rec[] = {0x4807, 0x4AB1, 0x4300, 0x5822, 0x4650, 0x586A, 0x4A9D, 0x5807};
+    s.setRecording(rec, 8, 1500);
+    PollRequest r;
+    uint32_t lastSeen = 0, worstGap = 0;
+    for (uint32_t t = 0; t < 120000; t += 250) // один запрос в 250 мс, ответ приходит сразу
+    {
+        if (!s.next(t, PAGE3, 3, &r))
+            continue;
+        for (uint8_t i = 0; i < r.count; i++)
+        {
+            s.noteOk(r.pids[i], t + 250);
+            if (r.pids[i] == 0x586F)
+            {
+                if (t - lastSeen > worstGap)
+                    worstGap = t - lastSeen;
+                lastSeen = t;
+            }
+        }
+    }
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(8000, worstGap); // период 5 с + запас, а не «никогда»
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -169,5 +241,8 @@ int main(int, char **)
     RUN_TEST(test_two_due_pids_share_one_request_most_overdue_first);
     RUN_TEST(test_add_watch_keeps_shorter_period_and_limits);
     RUN_TEST(test_resetAll_makes_everything_due_again);
+    RUN_TEST(test_recording_polls_listed_pids_at_their_period_and_stops);
+    RUN_TEST(test_record_only_pid_is_not_polled_after_reconnect_without_recording);
+    RUN_TEST(test_recording_does_not_starve_slow_watch);
     return UNITY_END();
 }

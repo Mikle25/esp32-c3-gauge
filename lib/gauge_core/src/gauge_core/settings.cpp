@@ -103,10 +103,46 @@ bool readOverride(const char *key, JsonVariantConst v, PidOverride &o)
            readNumber(v["add"], o.add);
 }
 
+// "log" можно не указывать: так выглядят настройки, опубликованные до появления RECORD
+bool readLog(JsonVariantConst v, LogConfig &log)
+{
+    log.intervalMs = DEFAULT_LOG_INTERVAL_MS;
+    log.count = sizeof(DEFAULT_LOG_PIDS) / sizeof(DEFAULT_LOG_PIDS[0]);
+    memcpy(log.pids, DEFAULT_LOG_PIDS, sizeof(DEFAULT_LOG_PIDS));
+    if (v.isNull())
+        return true;
+    JsonArrayConst a = v["pids"].as<JsonArrayConst>();
+    if (a.isNull() || a.size() == 0 || a.size() > MAX_LOG_PIDS || !v["intervalMs"].is<uint32_t>())
+        return false;
+    uint8_t n = 0;
+    for (JsonVariantConst item : a)
+    {
+        const char *s = item.as<const char *>();
+        if (!s || strlen(s) != 4 || !hexValid(s, 4))
+            return false;
+        const uint16_t pid = (uint16_t)hexValue(s, 4);
+        for (uint8_t i = 0; i < n; i++)
+            if (log.pids[i] == pid)
+                return false;
+        if (pid == 0)
+            return false;
+        log.pids[n++] = pid;
+    }
+    log.count = n;
+    log.intervalMs = v["intervalMs"].as<uint32_t>();
+    return log.intervalMs <= MAX_LOG_INTERVAL_MS && log.intervalMs >= minLogInterval(n);
+}
+
 bool pidCountFits(const Settings &s)
 {
     uint16_t seen[MAX_SETTINGS_PIDS];
     uint8_t n = 0;
+    for (uint8_t i = 0; i < s.log.count; i++) // записываемые тоже занимают слоты значений
+    {
+        if (n == MAX_SETTINGS_PIDS)
+            return false;
+        seen[n++] = s.log.pids[i];
+    }
     for (uint8_t i = 0; i < s.profileCount; i++)
         for (uint8_t j = 0; j < s.profiles[i].pageCount; j++)
             for (uint16_t pid : s.profiles[i].pages[j].paramPids)
@@ -132,6 +168,8 @@ bool readSettings(const char *json, size_t len, Settings &out)
     if (profiles.size() == 0 || profiles.size() > MAX_PROFILES)
         return false;
     out.revision = doc["revision"].as<uint32_t>();
+    if (!readLog(doc["log"], out.log))
+        return false;
     for (JsonVariantConst profile : profiles)
         if (!readProfile(profile, out.profiles[out.profileCount++]))
             return false;

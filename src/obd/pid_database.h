@@ -27,7 +27,7 @@ uint32_t paramAgeMs(const OBDParameter &p, uint32_t nowMs);
 // Записать новое значение (с учётом сглаживания)
 void paramApplyValue(OBDParameter &p, float newVal, uint32_t nowMs);
 
-float paramDisplayValue(const OBDParameter &param); // с учётом gauge/атмосферы
+float paramDisplayValue(const OBDParameter &param, bool smoothed = true); // с учётом gauge/атмосферы
 
 // Для gc::parseReadByDid: длина и знаковость берутся из базы
 bool pidDidLookup(uint16_t did, gc::DidInfo *out, void *ctx);

@@ -11,6 +11,9 @@ HERE = Path(__file__).resolve().parent
 MAX_PROFILES, MAX_PAGES, PAGE_PIDS = 4, 12, 4
 MAX_DISTINCT_PIDS = 40
 MAX_OVERRIDES = 24
+MAX_LOG_PIDS = 8
+MIN_LOG_INTERVAL_MS, MAX_LOG_INTERVAL_MS = 200, 60000
+LOG_MS_PER_REQUEST = 250  # расчёт: запрос к машине ~250 мс и несёт 2 PID; один запрос на цикл оставлен тревогам
 MAX_BYTES = 16384
 
 # pids.csv и factory.json — копии из прошивки, их делает tools/gen_pids.py
@@ -84,9 +87,26 @@ class PidOverride(Strict):
         return self
 
 
+class Log(Strict):
+    """Что и как часто писать по RECORD."""
+
+    pids: Annotated[list[Pid], Field(min_length=1, max_length=MAX_LOG_PIDS)]
+    intervalMs: int = Field(ge=MIN_LOG_INTERVAL_MS, le=MAX_LOG_INTERVAL_MS)
+
+    @model_validator(mode="after")
+    def check_log(self):
+        if len(set(self.pids)) != len(self.pids):
+            raise ValueError("log: a PID is repeated")
+        floor = max(MIN_LOG_INTERVAL_MS, ((len(self.pids) + 1) // 2 + 1) * LOG_MS_PER_REQUEST)
+        if self.intervalMs < floor:
+            raise ValueError(f"log: {len(self.pids)} PIDs cannot be read faster than every {floor} ms")
+        return self
+
+
 class Settings(Strict):
     schemaVersion: Literal[1]
     revision: int = Field(ge=0)
+    log: Log = Log(**FACTORY["log"])
     profiles: Annotated[list[Profile], Field(min_length=1, max_length=MAX_PROFILES)]
     pids: Annotated[dict[Pid, PidOverride], Field(max_length=MAX_OVERRIDES)] = {}
 
@@ -98,7 +118,7 @@ class Settings(Strict):
 
     @model_validator(mode="after")
     def check_whole(self):
-        used = {pid for profile in self.profiles for page in profile.pages for pid in page.pids}
+        used = {pid for profile in self.profiles for page in profile.pages for pid in page.pids} | set(self.log.pids)
         disabled = {pid for pid, item in self.pids.items() if item.disabled}
         unknown = used - KNOWN_PIDS - set(self.pids)
         if unknown:
@@ -107,9 +127,9 @@ class Settings(Strict):
         if retyped:  # длину ответа задаёт машина: с другим типом разбор запроса ломается
             raise ValueError(f"data type of a table PID cannot change: {', '.join(retyped)}")
         if used & disabled:
-            raise ValueError(f"disabled PID is used on a page: {', '.join(sorted(used & disabled))}")
+            raise ValueError(f"disabled PID is used on a page or in the log: {', '.join(sorted(used & disabled))}")
         if len(used) > MAX_DISTINCT_PIDS:
-            raise ValueError(f"{len(used)} different PIDs on pages, the device holds {MAX_DISTINCT_PIDS}")
+            raise ValueError(f"{len(used)} different PIDs on pages and in the log, the device holds {MAX_DISTINCT_PIDS}")
         if len(self.dump()) > MAX_BYTES:
             raise ValueError(f"settings are larger than {MAX_BYTES} bytes")
         return self

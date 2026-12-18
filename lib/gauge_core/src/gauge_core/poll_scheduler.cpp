@@ -30,9 +30,28 @@ bool PollScheduler::addWatch(uint16_t pid, uint32_t periodMs)
     Watch &w = w_[nWatch_++];
     w.pid = pid;
     w.periodMs = periodMs;
+    w.recordMs = 0;
     w.lastOkMs = w.lastReqMs = 0;
     w.everOk = w.everReq = false;
     return true;
+}
+
+bool PollScheduler::setRecording(const uint16_t *pids, uint8_t n, uint32_t periodMs)
+{
+    for (size_t i = 0; i < nWatch_; i++)
+        w_[i].recordMs = 0;
+    recording_ = n > 0 && periodMs > 0;
+    if (!recording_)
+        return true;
+    bool all = true;
+    for (uint8_t k = 0; k < n; k++)
+    {
+        all = addWatch(pids[k], kNever) && all; // нового PID без записи опрашивать не нужно
+        for (size_t i = 0; i < nWatch_; i++)
+            if (w_[i].pid == pids[k])
+                w_[i].recordMs = periodMs;
+    }
+    return all;
 }
 
 void PollScheduler::resetAll()
@@ -57,6 +76,9 @@ void PollScheduler::noteOk(uint16_t pid, uint32_t nowMs)
 // Просрочка = сколько мс прошло сверх периода от последнего «касания» (успеха или запроса)
 bool PollScheduler::isDue(const Watch &w, uint32_t nowMs, uint32_t *overdue) const
 {
+    const uint32_t period = effectivePeriod(w);
+    if (period == kNever)
+        return false;
     if (!w.everOk && !w.everReq)
     {
         *overdue = 0xFFFFFFFFu; // ни разу — самый просроченный
@@ -68,9 +90,9 @@ bool PollScheduler::isDue(const Watch &w, uint32_t nowMs, uint32_t *overdue) con
     else
         ref = w.everOk ? w.lastOkMs : w.lastReqMs;
     uint32_t age = nowMs - ref;
-    if (age < w.periodMs)
+    if (age < period)
         return false;
-    *overdue = age - w.periodMs;
+    *overdue = age - period;
     return true;
 }
 
@@ -79,7 +101,7 @@ bool PollScheduler::next(uint32_t nowMs, const uint16_t *pagePids, uint8_t pageC
     out->count = 0;
     out->watch = false;
 
-    const bool watchAllowed = (pageCount == 0) || (ticksSinceWatch_ >= watchEveryN_);
+    const bool watchAllowed = (pageCount == 0) || (ticksSinceWatch_ >= (recording_ ? 0 : watchEveryN_));
     if (watchAllowed && nWatch_ > 0)
     {
         // выбрать до kMaxPids самых просроченных

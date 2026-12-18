@@ -54,5 +54,7 @@ constexpr unsigned long INIT_CMD_TIMEOUT_MS     = 1500;  // ожидание о�
 constexpr unsigned long CONNECT_SETTLE_MS       = 200;   // пауза после подключения перед init
 constexpr uint8_t       MAX_LINK_TIMEOUTS       = 10;    // подряд таймаутов ответа → считаем связь потерянной
 
+constexpr uint32_t RECORD_MESSAGE_MS = 1500; // сколько показывать отказ начать запись
+
 // Открытая страница запоминается, если не менялась это время
 constexpr uint32_t POSITION_SAVE_MS = 10000;

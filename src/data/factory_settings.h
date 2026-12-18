@@ -5,8 +5,9 @@
 //   pids       — PID страницы в порядке опроса (1..4)
 //   show       — необязательно: порядок на экране (те же PID)
 //   hideLabels — необязательно: у каких PID не показывать подпись
+//   log        — что и как часто писать по RECORD (не больше 8 PID); без него действует то же значение по умолчанию
 static const char FACTORY_SETTINGS[] = R"json({
-"schemaVersion":1,"revision":0,"profiles":[
+"schemaVersion":1,"revision":0,"log":{"pids":["4807","4AB1","4300","5822","4650","586A","4A9D","5807"],"intervalMs":1500},"profiles":[
 {"name":"DAILY","pages":[
  {"label":"RPM / SPEED / TEMP","pids":["4807","4300","5822","4AB1"],"show":["4807","4AB1","4300","5822"],"hideLabels":["4AB1"]},
  {"label":"TEMPS COOL OIL 8HP IAT","pids":["4300","5822","4650","580F"]},

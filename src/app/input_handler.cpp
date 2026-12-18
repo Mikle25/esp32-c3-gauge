@@ -8,6 +8,7 @@
 #include "obd/dtc.h"
 #include "health/health_monitor.h"
 #include "obd/obd_poller.h"
+#include "trip/trip_log.h"
 #include "ui/display.h"
 #include "ui/menu_state.h"
 #include "update/update_mode.h"
@@ -134,6 +135,20 @@ static void goToMenu(MenuScreen screen)
   menuCursor = 0;
 }
 
+// RECORD: начать запись или остановить; при отказе показать причину
+static void toggleRecord(unsigned long now)
+{
+  if (tripActive())
+    tripEnd("stopped by user");
+  else if (const char *refused = tripStart(now))
+  {
+    showDisplayMessage(refused);
+    delay(RECORD_MESSAGE_MS);
+    return; // меню остаётся
+  }
+  menuActive = false;
+}
+
 static void menuSelect(unsigned long now)
 {
   switch (menuScreen)
@@ -142,8 +157,9 @@ static void menuSelect(unsigned long now)
     if (menuCursor == 0)      goToMenu(MENU_PROFILES);
     else if (menuCursor == 1) goToMenu(MENU_ERRORS);
     else if (menuCursor == 2) goToMenu(MENU_HEALTH);
-    else if (menuCursor == 3) runSyncMode();      // оба не возвращаются: выход через перезагрузку
-    else if (menuCursor == 4) runUpdateMode();
+    else if (menuCursor == MENU_RECORD) toggleRecord(now);
+    else if (menuCursor == 4) runSyncMode();      // SYNC и UPDATE не возвращаются: выход через перезагрузку
+    else if (menuCursor == 5) runUpdateMode();
     else                      menuActive = false; // EXIT
     break;
 

@@ -18,6 +18,8 @@ enum RequestKind : uint8_t
 
 void pollerInit();                                       // один раз в setup()
 bool pollerAddWatch(uint16_t pid, uint32_t periodMs);    // PID в список наблюдения (до пользователя страниц не зависит)
+// Запись журнала: PID опрашиваются с периодом periodMs; n == 0 — запись окончена
+void pollerSetRecording(const uint16_t *pids, uint8_t n, uint32_t periodMs);
 void pollerOnConnected(uint32_t nowMs);                  // вход в STATE_ACTIVE
 void pollerPageChanged();                                // сменилась страница/профиль: опрос с начала, немедленно
 void pollerTick(uint32_t nowMs);                         // вызывать каждую итерацию loop() в STATE_ACTIVE

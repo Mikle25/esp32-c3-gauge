@@ -157,6 +157,36 @@ def test_rejects_too_many_overrides(admin):
     assert admin.post("/api/publish", json=settings).status_code == 422
 
 
+def test_log_settings_reach_device(admin):
+    settings = factory()
+    settings["log"] = {"pids": ["4300", "5822"], "intervalMs": 500}
+    assert admin.post("/api/publish", json=settings).status_code == 200
+    assert json.loads(device_get(admin).content)["log"] == {"pids": ["4300", "5822"], "intervalMs": 500}
+
+
+def test_settings_without_log_get_the_default(admin):
+    settings = factory()
+    del settings["log"]
+    assert admin.post("/api/publish", json=settings).status_code == 200
+    assert json.loads(device_get(admin).content)["log"] == FACTORY["log"]
+
+
+@pytest.mark.parametrize("log", [
+    {"pids": [], "intervalMs": 1000},
+    {"pids": ["4300", "4300"], "intervalMs": 1000},
+    {"pids": ["1234"], "intervalMs": 1000},  # нет в таблице
+    {"pids": ["4300"], "intervalMs": 199},
+    {"pids": ["4300"], "intervalMs": 499},  # один запрос и запас для тревог
+    {"pids": ["4300"], "intervalMs": 60001},
+    {"pids": FACTORY["log"]["pids"], "intervalMs": 1249},  # 8 PID быстрее 1250 мс не успеть
+    {"pids": ["4300"] * 9, "intervalMs": 5000},
+])
+def test_rejects_bad_log(admin, log):
+    settings = factory()
+    settings["log"] = log
+    assert admin.post("/api/publish", json=settings).status_code == 422
+
+
 def test_pid_catalog(admin):
     rows = admin.get("/api/pids").json()
     assert len(rows) > 300

@@ -14,6 +14,13 @@ constexpr uint8_t PAGE_LABEL_LEN = 32;
 // Разных PID на всех страницах: слоты значений общие с тревогами и журналом
 constexpr uint8_t MAX_SETTINGS_PIDS = 40;
 constexpr uint8_t MAX_PID_OVERRIDES = 24;
+constexpr uint8_t MAX_LOG_PIDS = 8;
+constexpr uint32_t MIN_LOG_INTERVAL_MS = 200;
+constexpr uint32_t MAX_LOG_INTERVAL_MS = 60000;
+// Расчёт, а не замер: запрос к машине ~250 мс и несёт 2 PID; один запрос на цикл оставлен тревогам
+constexpr uint32_t LOG_MS_PER_REQUEST = 250;
+constexpr uint32_t DEFAULT_LOG_INTERVAL_MS = 1500;
+constexpr uint16_t DEFAULT_LOG_PIDS[] = {0x4807, 0x4AB1, 0x4300, 0x5822, 0x4650, 0x586A, 0x4A9D, 0x5807};
 constexpr uint8_t PID_LABEL_LEN = 6;
 constexpr uint8_t PID_UNITS_LEN = 11;
 constexpr uint8_t PID_TYPE_LEN = 14; // "unsigned long"
@@ -45,14 +52,30 @@ struct PidOverride
     uint8_t decimals;
 };
 
+// Что писать по RECORD
+struct LogConfig
+{
+    uint16_t pids[MAX_LOG_PIDS];
+    uint8_t count;
+    uint32_t intervalMs;
+};
+
 struct Settings
 {
+    LogConfig log;
     PidOverride overrides[MAX_PID_OVERRIDES];
     uint8_t overrideCount;
     uint32_t revision;
     uint8_t profileCount;
     Profile profiles[MAX_PROFILES];
 };
+
+// Самый частый допустимый интервал записи для n параметров
+inline uint32_t minLogInterval(uint8_t n)
+{
+    const uint32_t ms = ((uint32_t)((n + 1) / 2) + 1) * LOG_MS_PER_REQUEST;
+    return ms < MIN_LOG_INTERVAL_MS ? MIN_LOG_INTERVAL_MS : ms;
+}
 
 // false — настройки не приняты (битый JSON, чужая версия, выход за пределы); тогда profileCount == 0.
 bool parseSettings(const char *json, size_t len, Settings &out);

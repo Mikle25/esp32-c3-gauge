@@ -5,7 +5,7 @@ from gen_pids import (ADMIN_CSV_PATH, ADMIN_FACTORY_PATH, COLUMNS, CSV_PATH, FAC
                       ROOT, factory_json, render)
 
 # файлы прошивки, которые ссылаются на PID по номеру
-PID_USERS = ["include/config/obd_config.h", "include/config/trip_config.h", "src/health/health_rules.cpp",
+PID_USERS = ["include/config/obd_config.h", "src/health/health_rules.cpp",
              "src/data/factory_settings.h", "src/data/gauge_pids.h"]
 
 HEAD = ",".join(COLUMNS)

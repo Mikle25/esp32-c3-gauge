@@ -14,7 +14,7 @@
 | Добавить PID или поправить формулу | [data/pids.csv](data/pids.csv), затем `python3 tools/gen_pids.py` (файл `src/data/b48_pid_data.h` руками не править) |
 | Показывать избыточное давление вместо абсолютного | [src/data/gauge_pids.h](src/data/gauge_pids.h) |
 | Пороги тревог | [src/health/health_rules.cpp](src/health/health_rules.cpp) |
-| Что пишется в журнал поездок | [include/config/trip_config.h](include/config/trip_config.h) |
+| Что пишется в журнал и как часто | вкладка «Журнал» в админке (заводское: `log` в [factory_settings.h](src/data/factory_settings.h)); пределы и сброс на флеш: [trip_config.h](include/config/trip_config.h) |
 | Пункты меню | [src/ui/menu_state.cpp](src/ui/menu_state.cpp) (названия), [src/app/input_handler.cpp](src/app/input_handler.cpp) (действия) |
 | Как выглядит экран | [src/ui/oled/oled_display.cpp](src/ui/oled/oled_display.cpp) |
 | Иконка параметра | [src/ui/icon_map.cpp](src/ui/icon_map.cpp); рисунки: [tools/gen_oled_icons.py](tools/gen_oled_icons.py) |
@@ -155,13 +155,14 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `ENGINE_OFF_SLEEP_MS` (двигатель заглушен) | 15 мин |
 | `NO_LINK_SLEEP_MS` (нет адаптера) | 10 мин |
 
-### Журнал поездок (`trip_config.h`)
+### Журнал записи (`trip_config.h`)
 | Константа | Сейчас |
 |---|---|
-| `TRIP_SAMPLE_MS` (строка CSV) | 10 с |
-| `TRIP_FLUSH_MS` (запись во флеш; ещё при заглушенном двигателе и потере связи) | 5 мин |
-| `TRIP_MIN_KEEP_S` (короче — удаляется) | 60 с |
-| `TRIP_MAX_BYTES` (общий лимит) | 384 КБ |
+| `TRIP_FLUSH_MS` (запись во флеш и проверка места) | 1 мин |
+| `TRIP_END_AFTER_MS` (двигатель заглушен или нет связи — запись кончается) | 2 мин |
+| `TRIP_MIN_FREE_BYTES` (меньше свободно — запись останавливается) | 32 КБ |
+
+Параметры и интервал строки — в админке. Места хватает примерно на час записи; освободить: консольная команда `rmtrips`.
 
 ### Обновление (`update_config.h`)
 | Константа | Сейчас |
@@ -189,7 +190,9 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | Страницы | следующая страница; в UPDATE — назад | — |
 | Меню | курсор вниз | открыть меню / выбрать |
 
-Меню: `PROFILES`, `ERRORS`, `HEALTH`, `SYNC`, `UPDATE`, `EXIT`.
+Меню: `PROFILES`, `ERRORS`, `HEALTH`, `RECORD`, `SYNC`, `UPDATE`, `EXIT`.
+
+`RECORD`: начать/остановить запись журнала (нужна связь с машиной). Что писать и как часто — вкладка «Журнал» в админке; идёт запись — мигает точка на экране, в меню видно время. Запись останавливается сама при заглушенном двигателе или потере связи на 2 минуты и когда кончается место.
 
 `SYNC`: выбор Wi-Fi → настройки из админки → проверка → `/settings.json` → перезагрузка. Нужен ключ устройства (команда `devkey`). Адрес админки: `ADMIN_URL` в `update_config.h`.
 
@@ -213,7 +216,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 | `stats` | счётчики опроса |
 | `health` | состояние всех правил |
 | `trips`, `dump <id>`, `sum <id>` | поездки |
-| `rmtrips` | удалить поездки |
+| `rmtrips` | удалить записи журнала |
 | `wifi`, `wifi1 имя\|пароль`, `wifi2 …` | сохранённые сети |
 | `wifitest` | проверить Wi-Fi и GitHub без кнопок |
 | `devkey <ключ>` | сохранить ключ устройства для SYNC (без ключа: задан ли) |

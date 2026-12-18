@@ -22,6 +22,7 @@ struct OBDParameter
     // значение
     bool hasValue;        // false — данных ещё нет (на экране "---")
     float value;          // после сглаживания
+    float raw;            // как пришло от машины (для журнала)
     uint32_t lastUpdateMs;
 
     // диагностика

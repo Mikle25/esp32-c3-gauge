@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import Log from "./Log";
 import Pids from "./Pids";
 import Profiles from "./Profiles";
 
@@ -86,13 +87,14 @@ export default function Home() {
           <p>
             <button aria-pressed={tab === "profiles"} onClick={() => setTab("profiles")}>Профили</button>{" "}
             <button aria-pressed={tab === "pids"} onClick={() => setTab("pids")}>Параметры</button>{" "}
+            <button aria-pressed={tab === "log"} onClick={() => setTab("log")}>Журнал</button>{" "}
             <button onClick={publish} disabled={busy || !dirty}>Опубликовать</button>{" "}
             ревизия {settings.revision}{dirty ? ", есть неопубликованные правки" : ""}
           </p>
           <fieldset disabled={busy} style={{ border: 0, padding: 0 }}>
-            {tab === "profiles"
-              ? <Profiles settings={settings} catalog={catalog} onChange={change} />
-              : <Pids settings={settings} catalog={catalog} onChange={change} />}
+            {tab === "profiles" && <Profiles settings={settings} catalog={catalog} onChange={change} />}
+            {tab === "pids" && <Pids settings={settings} catalog={catalog} onChange={change} />}
+            {tab === "log" && <Log settings={settings} catalog={catalog} onChange={change} />}
           </fieldset>
         </>
       )}
