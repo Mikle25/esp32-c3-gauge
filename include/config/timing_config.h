@@ -6,7 +6,7 @@
 // Светодиод и кнопки
 constexpr unsigned long LED_BLINK_INTERVAL      = 250;
 constexpr unsigned long DEBOUNCE_DELAY_MS       = 200;
-constexpr unsigned long PROFILE_LONG_PRESS_MS   = 1500; // вход в меню и подтверждение выбора
+constexpr unsigned long PROFILE_LONG_PRESS_MS   = 1000; // вход в меню, подтверждение выбора, «назад» в меню
 constexpr unsigned long BUTTON_RELEASE_MS       = 30;   // сколько кнопка должна быть отпущена
 constexpr unsigned long MENU_BLINK_MS           = 400;
 
@@ -25,6 +25,7 @@ constexpr unsigned long RESCAN_DELAY_MS         = 15000;
 constexpr unsigned long PID_POLL_INTERVAL       = 100;
 constexpr unsigned long PID_RESPONSE_TIMEOUT_MS = 1000;
 constexpr unsigned long TESTER_PRESENT_INTERVAL = 4000;
+constexpr unsigned long SPEED_POLL_INTERVAL_MS   = 3000;
 constexpr unsigned long AMBIENT_POLL_INTERVAL_MS = 10UL * 60UL * 1000UL;
 constexpr unsigned long AMBIENT_POLL_TIMEOUT_MS = 1000;
 constexpr unsigned long DTC_SCAN_TIMEOUT_MS     = 2000;
@@ -54,6 +55,7 @@ constexpr unsigned long INIT_CMD_TIMEOUT_MS     = 1500;  // ожидание о�
 constexpr unsigned long CONNECT_SETTLE_MS       = 200;   // пауза после подключения перед init
 constexpr uint8_t       MAX_LINK_TIMEOUTS       = 10;    // подряд таймаутов ответа → считаем связь потерянной
 
+constexpr uint32_t SPEED_FRESH_MS    = 5000; // скорость старше этого считается неизвестной
 constexpr uint32_t RECORD_MESSAGE_MS = 1500; // сколько показывать отказ начать запись
 
 // Открытая страница запоминается, если не менялась это время

@@ -48,18 +48,21 @@ static ButtonEvent waitButton(const char *title, const char *const *items, uint8
   }
 }
 
-// Меню из кнопок: коротко — вниз, долго — выбрать, кнопка страниц — назад (возвращает -1)
+// Те же жесты, что в главном меню: К2 вниз, К1 вверх, удержание К1 — выбрать, удержание К2 — назад (возвращает -1)
 static int choose(const char *title, const char *const *items, uint8_t count)
 {
   uint8_t cursor = 0;
   for (;;)
   {
     ButtonEvent e = waitButton(title, items, count, cursor);
-    if (e == BUTTON_PAGE)
+    if (e == BUTTON_PAGE_LONG)
       return -1;
     if (e == BUTTON_MENU_LONG)
       return cursor;
-    cursor = (cursor + 1) % count;
+    if (e == BUTTON_PAGE)
+      cursor = (cursor + 1) % count;
+    else if (e == BUTTON_MENU_SHORT)
+      cursor = (cursor + count - 1) % count;
   }
 }
 

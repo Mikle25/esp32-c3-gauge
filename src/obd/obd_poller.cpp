@@ -71,6 +71,7 @@ bool pollerAddWatch(uint16_t pid, uint32_t periodMs)
 static void registerBuiltinWatch()
 {
   pollerAddWatch(AMBIENT_PID, AMBIENT_POLL_INTERVAL_MS);
+  pollerAddWatch(SPEED_PID, SPEED_POLL_INTERVAL_MS);
 }
 
 void pollerOnConnected(uint32_t nowMs)

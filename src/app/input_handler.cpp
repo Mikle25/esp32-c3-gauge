@@ -3,11 +3,13 @@
 #include <Arduino.h>
 #include "app/device_state.h"
 #include "config/hardware_config.h"
+#include "config/obd_config.h"
 #include "config/timing_config.h"
 #include "data/profiles.h"
 #include "obd/dtc.h"
 #include "health/health_monitor.h"
 #include "obd/obd_poller.h"
+#include "obd/pid_database.h"
 #include "trip/trip_log.h"
 #include "ui/display.h"
 #include "ui/menu_state.h"
@@ -20,6 +22,9 @@ static volatile bool pageButtonPressed = false;
 static unsigned long lastPageDebounceMs = 0;
 static unsigned long pageReleasedSinceMs = 0;
 static bool pageArmed = true; // следующее нажатие примем только после устойчивого отпускания
+static bool pageHeld = false;
+static bool pageLongFired = false;
+static unsigned long pageDownMs = 0;
 
 static unsigned long lastMenuDebounceMs = 0;
 static bool menuBtnDown = false;
@@ -38,30 +43,46 @@ void initInput()
 }
 
 // Нажатие ловится прерыванием (не теряется, пока loop занят подключением).
-// Микрик дребезжит и при отпускании, поэтому перевзводимся только после паузы в LOW.
-static bool pollPageButton(unsigned long now)
+// Короткое нажатие засчитывается при отпускании, долгое — по истечении PROFILE_LONG_PRESS_MS.
+// Микрик дребезжит и при отпускании, поэтому отпускание принимаем после паузы в LOW.
+static ButtonEvent pollPageButton(unsigned long now)
 {
   bool pressed = pageButtonPressed;
   pageButtonPressed = false;
 
-  if (pressed && pageArmed && now - lastPageDebounceMs > DEBOUNCE_DELAY_MS)
+  if (!pageHeld)
   {
-    pageArmed = false;
-    pageReleasedSinceMs = 0;
-    lastPageDebounceMs = now;
-    return true;
+    if (pressed && pageArmed && now - lastPageDebounceMs > DEBOUNCE_DELAY_MS)
+    {
+      pageHeld = true;
+      pageArmed = false;
+      pageLongFired = false;
+      pageDownMs = lastPageDebounceMs = now;
+      pageReleasedSinceMs = 0;
+    }
+    return BUTTON_NONE;
   }
 
-  if (!pageArmed)
+  if (digitalRead(PAGE_BUTTON_PIN) == HIGH)
   {
-    if (digitalRead(PAGE_BUTTON_PIN) == HIGH)
-      pageReleasedSinceMs = 0;
-    else if (pageReleasedSinceMs == 0)
-      pageReleasedSinceMs = now;
-    else if (now - pageReleasedSinceMs >= BUTTON_RELEASE_MS)
-      pageArmed = true;
+    pageReleasedSinceMs = 0;
+    if (!pageLongFired && now - pageDownMs >= PROFILE_LONG_PRESS_MS)
+    {
+      pageLongFired = true;
+      return BUTTON_PAGE_LONG;
+    }
+    return BUTTON_NONE;
   }
-  return false;
+  if (pageReleasedSinceMs == 0)
+    pageReleasedSinceMs = now;
+  else if (now - pageReleasedSinceMs >= BUTTON_RELEASE_MS)
+  {
+    pageHeld = false;
+    pageArmed = true;
+    if (!pageLongFired)
+      return BUTTON_PAGE;
+  }
+  return BUTTON_NONE;
 }
 
 static ButtonEvent pollMenuButton(unsigned long now)
@@ -109,7 +130,9 @@ void clearPendingButtons() { pageButtonPressed = false; }
 
 ButtonEvent pollButtons(unsigned long now)
 {
-  ButtonEvent e = pollPageButton(now) ? BUTTON_PAGE : pollMenuButton(now);
+  ButtonEvent e = pollPageButton(now);
+  if (e == BUTTON_NONE)
+    e = pollMenuButton(now);
   if (e != BUTTON_NONE)
     lastUserActivityTime = now;
   return e;
@@ -149,6 +172,23 @@ static void toggleRecord(unsigned long now)
   menuActive = false;
 }
 
+// SYNC и UPDATE перезагружают прибор: на ходу не запускаем
+static bool movingNow(unsigned long now)
+{
+  const OBDParameter *speed = findParamByPid(SPEED_PID);
+  return deviceState == STATE_ACTIVE && speed && speed->hasValue && paramAgeMs(*speed, now) < SPEED_FRESH_MS &&
+         paramDisplayValue(*speed) >= 1.0f;
+}
+
+static bool refuseWhileMoving(unsigned long now)
+{
+  if (!movingNow(now))
+    return false;
+  showDisplayMessage("STOP FIRST");
+  delay(RECORD_MESSAGE_MS);
+  return true;
+}
+
 static void menuSelect(unsigned long now)
 {
   switch (menuScreen)
@@ -158,8 +198,8 @@ static void menuSelect(unsigned long now)
     else if (menuCursor == 1) goToMenu(MENU_ERRORS);
     else if (menuCursor == 2) goToMenu(MENU_HEALTH);
     else if (menuCursor == MENU_RECORD) toggleRecord(now);
-    else if (menuCursor == 4) runSyncMode();      // SYNC и UPDATE не возвращаются: выход через перезагрузку
-    else if (menuCursor == 5) runUpdateMode();
+    else if (menuCursor == 4) { if (!refuseWhileMoving(now)) runSyncMode(); } // SYNC и UPDATE не возвращаются:
+    else if (menuCursor == 5) { if (!refuseWhileMoving(now)) runUpdateMode(); } // выход через перезагрузку
     else                      menuActive = false; // EXIT
     break;
 
@@ -215,6 +255,25 @@ static void menuStep(int dir)
   }
 }
 
+// Удержание кнопки страниц: на шаг назад, из главного меню — на страницы
+static void menuBack()
+{
+  if (menuScreen == MENU_MAIN)
+  {
+    menuActive = false;
+    return;
+  }
+  if (menuScreen == MENU_ERROR_RESULT)
+  {
+    dtcScanDone = false;
+    resumePidPolling();
+    goToMenu(MENU_ERRORS);
+    errorListCursor = 0;
+    return;
+  }
+  goToMenu(MENU_MAIN);
+}
+
 static void handleLongPress(unsigned long now)
 {
   if (menuActive)
@@ -229,25 +288,37 @@ static void handleLongPress(unsigned long now)
   LOGI("MENU", "open");
 }
 
+// К2 (кнопка страниц): вперёд/вниз, удержание — назад из меню.
+// К1 (кнопка меню): короткое — назад/вверх, удержание — вход в меню и выбор.
 void handleInput(unsigned long now)
 {
   switch (pollButtons(now))
   {
-  case BUTTON_PAGE: // в меню: курсор вверх
-    if (menuActive)
-    {
-      menuStep(-1);
-      break;
-    }
-    currentPage = (currentPage + 1) % profiles[currentProfile].pageCount;
-    pageChanged = true;
-    break;
-  case BUTTON_MENU_SHORT: // вне меню короткий клик ничего не делает
+  case BUTTON_PAGE:
     if (menuActive)
       menuStep(+1);
+    else
+    {
+      currentPage = (currentPage + 1) % profiles[currentProfile].pageCount;
+      pageChanged = true;
+    }
+    break;
+  case BUTTON_MENU_SHORT:
+    if (menuActive)
+      menuStep(-1);
+    else
+    {
+      const uint8_t count = profiles[currentProfile].pageCount;
+      currentPage = (currentPage + count - 1) % count;
+      pageChanged = true;
+    }
     break;
   case BUTTON_MENU_LONG:
     handleLongPress(now);
+    break;
+  case BUTTON_PAGE_LONG: // вне меню ничего не делает
+    if (menuActive)
+      menuBack();
     break;
   case BUTTON_NONE:
     break;

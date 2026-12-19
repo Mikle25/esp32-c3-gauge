@@ -163,6 +163,7 @@ void initObdDatabase()
   for (uint8_t i = 0; i < deviceSettings().log.count; i++) // PID журнала
     trackParam(deviceSettings().log.pids[i]);
   trackParam(AMBIENT_PID);
+  trackParam(SPEED_PID);
   trackParam(RPM_PID);
   LOGI("PID", "table=%u PIDs, tracked=%u (of %u slots), %u B RAM", (unsigned)B48_PID_DATA_DATA_COUNT,
        (unsigned)trackedCount, (unsigned)MAX_TRACKED_PARAMS, (unsigned)sizeof(params));

@@ -125,7 +125,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 ### Кнопки и экран
 | Константа | Сейчас | Файл |
 |---|---|---|
-| `PROFILE_LONG_PRESS_MS` (вход в меню и подтверждение) | 1,5 с | timing |
+| `PROFILE_LONG_PRESS_MS` (вход в меню, выбор, «назад») | 1 с | timing |
 | `DEBOUNCE_DELAY_MS` | 200 мс | timing |
 | `BUTTON_RELEASE_MS` | 30 мс | timing |
 | `DISPLAY_FRAME_MS` (частота кадров) | 33 мс | timing |
@@ -187,8 +187,10 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 ### Кнопки
 | Кнопка | Коротко | Долго |
 |---|---|---|
-| Страницы | следующая страница; в UPDATE — назад | — |
-| Меню | курсор вниз | открыть меню / выбрать |
+| К2 — страницы | вперёд / в меню вниз | в меню (и в SYNC/UPDATE) — назад |
+| К1 — меню | назад / в меню вверх | открыть меню / выбрать пункт |
+
+SYNC и UPDATE не запускаются, пока машина едет (скорость ≥ 1 км/ч): на экране «STOP FIRST».
 
 Меню: `PROFILES`, `ERRORS`, `HEALTH`, `RECORD`, `SYNC`, `UPDATE`, `EXIT`.
 
