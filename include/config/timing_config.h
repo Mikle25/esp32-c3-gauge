@@ -6,7 +6,7 @@
 // Светодиод и кнопки
 constexpr unsigned long LED_BLINK_INTERVAL      = 250;
 constexpr unsigned long DEBOUNCE_DELAY_MS       = 200;
-constexpr unsigned long PROFILE_LONG_PRESS_MS   = 1000;
+constexpr unsigned long PROFILE_LONG_PRESS_MS   = 1500; // вход в меню и подтверждение выбора
 constexpr unsigned long BUTTON_RELEASE_MS       = 30;   // сколько кнопка должна быть отпущена
 constexpr unsigned long MENU_BLINK_MS           = 400;
 

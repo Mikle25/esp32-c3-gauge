@@ -125,7 +125,7 @@ vLinker ⇄ ble/ble_transport ──> obd/obd_poller ──> obd/pid_database
 ### Кнопки и экран
 | Константа | Сейчас | Файл |
 |---|---|---|
-| `PROFILE_LONG_PRESS_MS` (долгое нажатие) | 1 с | timing |
+| `PROFILE_LONG_PRESS_MS` (вход в меню и подтверждение) | 1,5 с | timing |
 | `DEBOUNCE_DELAY_MS` | 200 мс | timing |
 | `BUTTON_RELEASE_MS` | 30 мс | timing |
 | `DISPLAY_FRAME_MS` (частота кадров) | 33 мс | timing |

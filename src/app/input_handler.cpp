@@ -186,26 +186,31 @@ static void menuSelect(unsigned long now)
   }
 }
 
-// ---- профиль-кнопка: короткий клик в меню = курсор вниз ----
-static void menuNext()
+// Шаг курсора по кругу: dir = +1 вниз, -1 вверх
+static uint8_t wrapStep(uint8_t cursor, uint8_t count, int dir)
+{
+  return (uint8_t)((cursor + count + dir) % count);
+}
+
+static void menuStep(int dir)
 {
   switch (menuScreen)
   {
   case MENU_MAIN:
-    menuCursor = (menuCursor + 1) % MAIN_MENU_COUNT;
+    menuCursor = wrapStep(menuCursor, MAIN_MENU_COUNT, dir);
     break;
   case MENU_PROFILES:
-    menuCursor = (menuCursor + 1) % (totalProfiles + 1); // +1 BACK
+    menuCursor = wrapStep(menuCursor, totalProfiles + 1, dir); // +1 BACK
     break;
   case MENU_ERRORS:
-    menuCursor = (menuCursor + 1) % 2;
+    menuCursor = wrapStep(menuCursor, 2, dir);
     break;
   case MENU_HEALTH:
-    menuCursor = (menuCursor + 1) % (healthListCount() + 1); // +1 BACK
+    menuCursor = wrapStep(menuCursor, healthListCount() + 1, dir); // +1 BACK
     break;
   case MENU_ERROR_RESULT:
     if (dtcCount > 0)
-      errorListCursor = (errorListCursor + 1) % dtcCount;
+      errorListCursor = wrapStep(errorListCursor, dtcCount, dir);
     break;
   }
 }
@@ -228,15 +233,18 @@ void handleInput(unsigned long now)
 {
   switch (pollButtons(now))
   {
-  case BUTTON_PAGE: // в меню игнорируется
+  case BUTTON_PAGE: // в меню: курсор вверх
     if (menuActive)
+    {
+      menuStep(-1);
       break;
+    }
     currentPage = (currentPage + 1) % profiles[currentProfile].pageCount;
     pageChanged = true;
     break;
   case BUTTON_MENU_SHORT: // вне меню короткий клик ничего не делает
     if (menuActive)
-      menuNext();
+      menuStep(+1);
     break;
   case BUTTON_MENU_LONG:
     handleLongPress(now);
