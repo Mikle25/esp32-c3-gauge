@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
+#include <LittleFS.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_ota_ops.h>
@@ -322,7 +323,80 @@ void runSyncMode()
   ESP.restart();
 }
 
-void runSyncTest()
+static const String REJECTED_LOG = "REJECTED";
+
+// Один файл журнала на сервер. nullptr — принят и удалён, иначе причина (файл остаётся).
+static String uploadLog(const String &key, uint32_t id)
+{
+  char path[32];
+  tripCsvPath(path, sizeof(path), id);
+  File file = LittleFS.open(path, FILE_READ);
+  if (!file)
+    return "FILE ERROR";
+  WiFiClientSecure client;
+  client.setCACert(CLOUD_ROOT_CAS);
+  HTTPClient http;
+  http.setTimeout(LOG_UPLOAD_TIMEOUT_MS); // сервер ещё передаёт строки в таблицу
+  if (!http.begin(client, String(ADMIN_URL) + "/api/device/log?trip=" + id))
+    return "SEND FAILED";
+  http.addHeader("Authorization", "Bearer " + key);
+  http.addHeader("Content-Type", "text/csv");
+  const int code = http.sendRequest("POST", &file, file.size());
+  const String answer = code == HTTP_CODE_OK ? http.getString() : String();
+  http.end();
+  file.close();
+  LOGI("LOGS", "trip %lu -> %d", (unsigned long)id, code);
+  if (code == HTTP_CODE_OK && answer.indexOf("\"ok\":true") >= 0)
+  {
+    tripRemove(id); // только после явного «принято» от сервера
+    return String();
+  }
+  if (code == HTTP_CODE_UNAUTHORIZED)
+    return "BAD DEVICE KEY";
+  if (code == HTTP_CODE_UNPROCESSABLE_ENTITY)
+    return REJECTED_LOG; // файл сервер не примет никогда
+  return "SERVER ERROR " + String(code);
+}
+
+static String sendLogs(const String &key)
+{
+  static uint32_t ids[LOG_UPLOAD_MAX_FILES];
+  const size_t n = tripFinishedIds(ids, LOG_UPLOAD_MAX_FILES);
+  if (n == 0)
+    return "NO LOGS";
+  size_t sent = 0, rejected = 0;
+  for (size_t i = 0; i < n; i++)
+  {
+    showDisplayMessage(("SENDING " + String(i + 1) + "/" + String(n)).c_str());
+    const String error = uploadLog(key, ids[i]);
+    if (error.length() == 0)
+      sent++;
+    else if (error == REJECTED_LOG)
+      rejected++; // остаётся на приборе, но не мешает остальным
+    else
+      return error + " (" + String(sent) + "/" + String(n) + " SENT)";
+  }
+  return "SENT " + String(sent) + (rejected ? ", REJECTED " + String(rejected) : String());
+}
+
+void runSendLogsMode()
+{
+  LOGI("LOGS", "enter");
+  enterWifiMode("send logs");
+  const String key = deviceKey();
+  if (key.length() == 0)
+    fail("NO DEVICE KEY (USB)");
+  pickWifi();
+  showDisplayMessage("SENDING...");
+  const String result = sendLogs(key);
+  LOGI("LOGS", "%s", result.c_str());
+  showDisplayMessage(result.c_str());
+  delay(SYNC_RESULT_MS);
+  ESP.restart();
+}
+
+// Команды "sync" и "sendlogs": подключиться к первой видимой сохранённой сети, сделать дело, перезагрузиться
+static void runViaSavedWifi(const char *reason, String (*job)(const String &))
 {
   const String key = deviceKey();
   if (key.length() == 0)
@@ -330,20 +404,23 @@ void runSyncTest()
     Serial.println("no device key, use: devkey <key>");
     return;
   }
-  enterWifiMode("sync test");
+  enterWifiMode(reason);
   static Network nets[UPDATE_MAX_NETWORKS];
   uint8_t n = scanWifi(nets, UPDATE_MAX_NETWORKS);
   String result = "NO WIFI";
   for (uint8_t i = 0; i < n; i++)
     if (nets[i].slot >= 0 && connectSaved((uint8_t)nets[i].slot))
     {
-      result = syncSettings(key);
+      result = job(key);
       break;
     }
-  Serial.printf("sync: %s\nrebooting\n", result.c_str());
+  Serial.printf("%s: %s\nrebooting\n", reason, result.c_str());
   delay(500);
   ESP.restart();
 }
+
+void runSyncTest() { runViaSavedWifi("sync", syncSettings); }
+void runSendLogsTest() { runViaSavedWifi("sendlogs", sendLogs); }
 
 static void install(const char *version)
 {

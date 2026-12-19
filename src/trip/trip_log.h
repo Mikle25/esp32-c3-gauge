@@ -1,4 +1,6 @@
 #pragma once
+#include <stddef.h>
+#include <stdint.h>
 #include <Arduino.h>
 
 // Журнал записи (RECORD) во флеше (LittleFS). Подробности и лимиты — config/trip_config.h.
@@ -13,6 +15,11 @@ bool tripActive();
 uint32_t tripCurrentId();
 uint32_t tripElapsedS();               // сколько идёт запись
 bool tripStorageFull();                // последняя запись остановилась из-за нехватки места
+
+// Отправка на сервер: законченные записи (с файлом CSV), путь к CSV и удаление после подтверждения сервера
+size_t tripFinishedIds(uint32_t *ids, size_t max);
+void tripCsvPath(char *buf, size_t size, uint32_t id);
+void tripRemove(uint32_t id);
 
 // Команды Serial-консоли
 void tripPrintList(Print &out);

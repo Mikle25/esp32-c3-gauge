@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include <esp_ota_ops.h>
 #include "app/device_state.h"
+#include "app/fake_car.h"
 #include "app/input_handler.h"
 #include "app/power.h"
 #include "app/serial_cli.h"
@@ -217,7 +218,10 @@ void loop()
     }
   }
 
-  runStateMachine(now);
+  if (fakeCarOn())
+    fakeCarTick(now);
+  else
+    runStateMachine(now);
 
   // Нет связи с адаптером слишком долго (машины рядом нет): уходим в сон вместо вечного сканирования
   if (deviceState != STATE_ACTIVE)

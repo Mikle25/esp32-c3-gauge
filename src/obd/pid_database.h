@@ -20,6 +20,7 @@ OBDParameter *trackParam(uint16_t pid);
 // Только поиск среди отслеживаемых (nullptr, если PID не отслеживается)
 OBDParameter *findParamByPid(uint16_t pid);
 uint8_t trackedParamCount();
+OBDParameter *trackedParamAt(uint8_t index); // для проверки на столе (fake_car)
 
 inline bool paramHasValue(const OBDParameter &p) { return p.hasValue; }
 void paramClear(OBDParameter &p);

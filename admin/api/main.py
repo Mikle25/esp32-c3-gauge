@@ -1,15 +1,19 @@
 """Серверная часть админки: вход, настройки, публикация и выдача настроек устройству."""
 
 import json
+import logging
 import os
 import time
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import auth
+import logs
 from settings_model import CATALOG, FACTORY, Settings
 from storage import Conflict, store
+from storage import logs as log_copies
 
 LOGIN_DELAY_S = 1  # замедляет подбор пароля
 
@@ -77,3 +81,20 @@ def device_settings() -> Response:
     if not data:
         raise HTTPException(404, "nothing published yet")
     return Response(data, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/device/log", dependencies=[Depends(auth.require_device)])
+def device_log(body: Annotated[bytes, Body(media_type="text/csv")], trip: Annotated[int, Query(ge=0, le=10_000_000)]) -> dict:
+    """Журнал записи от прибора. 200 — принят: прибор после этого удаляет файл."""
+    try:
+        header, rows = logs.parse_csv(body)
+    except logs.BadLog as error:
+        raise HTTPException(422, str(error)) from None
+    name = logs.sheet_name(trip)
+    try:
+        log_copies().save(name.replace(" ", "_").replace(":", "-").replace("#", "t") + ".csv", body)
+        sheet = logs.send_to_sheets(name, header, rows)
+    except Exception:  # любая ошибка: прибор оставит файл и отправит позже
+        logging.getLogger("uvicorn.error").exception("log upload failed")
+        raise HTTPException(502, "could not store the log") from None
+    return {"ok": True, "rows": len(rows), "sheet": sheet}

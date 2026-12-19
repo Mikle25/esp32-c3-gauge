@@ -189,6 +189,25 @@ static bool refuseWhileMoving(unsigned long now)
   return true;
 }
 
+// Нечего отправлять — остаёмся в меню, иначе перезагрузка ради пустого дела
+static void sendLogsFromMenu()
+{
+  if (tripActive())
+  {
+    showDisplayMessage("STOP REC FIRST");
+    delay(RECORD_MESSAGE_MS);
+    return;
+  }
+  uint32_t ids[1];
+  if (tripFinishedIds(ids, 1) == 0)
+  {
+    showDisplayMessage("NO LOGS");
+    delay(RECORD_MESSAGE_MS);
+    return;
+  }
+  runSendLogsMode();
+}
+
 static void menuSelect(unsigned long now)
 {
   switch (menuScreen)
@@ -198,8 +217,9 @@ static void menuSelect(unsigned long now)
     else if (menuCursor == 1) goToMenu(MENU_ERRORS);
     else if (menuCursor == 2) goToMenu(MENU_HEALTH);
     else if (menuCursor == MENU_RECORD) toggleRecord(now);
-    else if (menuCursor == 4) { if (!refuseWhileMoving(now)) runSyncMode(); } // SYNC и UPDATE не возвращаются:
-    else if (menuCursor == 5) { if (!refuseWhileMoving(now)) runUpdateMode(); } // выход через перезагрузку
+    else if (menuCursor == 4) { if (!refuseWhileMoving(now)) sendLogsFromMenu(); }
+    else if (menuCursor == 5) { if (!refuseWhileMoving(now)) runSyncMode(); } // SEND LOGS, SYNC и UPDATE не возвращаются:
+    else if (menuCursor == 6) { if (!refuseWhileMoving(now)) runUpdateMode(); } // выход через перезагрузку
     else                      menuActive = false; // EXIT
     break;
 

@@ -14,5 +14,7 @@ constexpr unsigned long UPDATE_WIFI_WAIT_MS  = 20000;  // ожидание по�
 constexpr uint8_t       UPDATE_MAX_NETWORKS  = 8;      // сколько сетей показывать после скана
 constexpr wifi_power_t  UPDATE_WIFI_TX_POWER = WIFI_POWER_19_5dBm;
 constexpr unsigned long SYNC_RESULT_MS       = 3000;   // сколько показывать итог SYNC
+constexpr unsigned long LOG_UPLOAD_TIMEOUT_MS = 40000;  // сервер дольше всего ждёт ответа таблицы
+constexpr size_t        LOG_UPLOAD_MAX_FILES = 16;     // за один раз; остальное уйдёт при следующей отправке
 constexpr size_t        SETTINGS_MAX_BYTES   = 16384;  // как в админке
 constexpr unsigned long UPDATE_IDLE_MS       = 2UL * 60UL * 1000UL; // никто не нажимает — выходим

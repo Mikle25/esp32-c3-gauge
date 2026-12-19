@@ -12,3 +12,8 @@ void runWifiTest(const char *cloudUrl = nullptr);
 void runSyncMode();
 // Команда "sync": то же без кнопок, через первую доступную сохранённую сеть.
 void runSyncTest();
+
+// Меню SEND LOGS: отправить записи журнала на сервер. Блокирующий, выход перезагрузкой.
+void runSendLogsMode();
+// Команда "sendlogs": то же без кнопок, через первую доступную сохранённую сеть.
+void runSendLogsTest();

@@ -1,4 +1,5 @@
 #include "app/serial_cli.h"
+#include "app/fake_car.h"
 #include <Arduino.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +30,11 @@ static void printHelp()
   Serial.println("  cloudtest url GET https url via saved networks, reboot");
   Serial.println("  devkey <key>  save device key for SYNC (empty: show if set)");
   Serial.println("  sync          download settings from admin, reboot");
+  Serial.println("  sendlogs      send finished records to the server, reboot");
+#ifdef FAKE_CAR
+  Serial.println("  fake on|off   pretend a car is connected (bench test); off reboots");
+  Serial.println("  rec           start/stop recording like the RECORD menu item");
+#endif
   Serial.println("  wifi1 n|pass  save network 1 (wifi2 - network 2) for UPDATE");
 }
 
@@ -106,6 +112,25 @@ static void runCommand(const char *cmd)
     runWifiTest(cmd + 10);
   else if (!strcmp(cmd, "sync"))
     runSyncTest();
+#ifdef FAKE_CAR
+  else if (!strcmp(cmd, "fake on") || !strcmp(cmd, "fake off"))
+    fakeCarSet(cmd[6] == 'n');
+  else if (!strcmp(cmd, "rec")) // как пункт меню RECORD
+  {
+    if (tripActive())
+    {
+      tripEnd("stopped from console");
+      Serial.println("stopped");
+    }
+    else
+    {
+      const char *refused = tripStart(millis());
+      Serial.println(refused ? refused : "recording");
+    }
+  }
+#endif
+  else if (!strcmp(cmd, "sendlogs"))
+    runSendLogsTest();
   else if (!strcmp(cmd, "devkey")) // сам ключ не печатаем
     Serial.println(deviceKey().length() ? "device key is set" : "device key is not set");
   else if (!strncmp(cmd, "devkey ", 7))

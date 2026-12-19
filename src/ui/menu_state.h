@@ -16,6 +16,6 @@ extern MenuScreen menuScreen;
 extern uint8_t menuCursor;
 extern uint8_t errorListCursor;
 
-constexpr uint8_t MAIN_MENU_COUNT = 7;
-extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, HEALTH, RECORD, SYNC, UPDATE, EXIT
+constexpr uint8_t MAIN_MENU_COUNT = 8;
+extern const char *const mainMenuItems[MAIN_MENU_COUNT]; // PROFILES, ERRORS, HEALTH, RECORD, SEND LOGS, SYNC, UPDATE, EXIT
 constexpr uint8_t MENU_RECORD = 3; // его подпись рисуется по состоянию записи

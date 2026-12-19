@@ -16,6 +16,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     monkeypatch.setenv("DEVICE_KEY", DEVICE_KEY)
     monkeypatch.setenv("SETTINGS_DIR", str(tmp_path))
+    monkeypatch.setenv("LOGS_DIR", str(tmp_path / "logs"))
+    monkeypatch.delenv("SHEETS_URL", raising=False)
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setattr(main, "LOGIN_DELAY_S", 0)
     return TestClient(main.app)
@@ -44,7 +46,8 @@ def test_health(client):
 
 
 @pytest.mark.parametrize("method,path", [("get", "/api/settings"), ("get", "/api/pids"),
-                                         ("post", "/api/publish"), ("get", "/api/device/settings")])
+                                         ("post", "/api/publish"), ("get", "/api/device/settings"),
+                                         ("post", "/api/device/log?trip=1")])
 def test_closed_without_credentials(client, method, path):
     assert getattr(client, method)(path).status_code == 401
 
@@ -191,3 +194,75 @@ def test_pid_catalog(admin):
     rows = admin.get("/api/pids").json()
     assert len(rows) > 300
     assert rows[0].keys() >= {"pid", "label", "units", "description", "multiply", "divide"}
+
+
+CSV = b"t_ms,RPM,SPD\n0,800.00,0.00\n1000,810.50,\n"
+
+
+def post_log(client, body=CSV, trip=7, key=DEVICE_KEY):
+    return client.post(f"/api/device/log?trip={trip}", content=body, headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "text/csv"})
+
+
+def test_log_is_accepted_and_copied(client, tmp_path):
+    answer = post_log(client)
+    assert answer.status_code == 200
+    assert answer.json()["rows"] == 2
+    copies = list((tmp_path / "logs").glob("*.csv"))
+    assert len(copies) == 1 and copies[0].read_bytes() == CSV
+
+
+def test_log_goes_to_sheets(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(main.logs, "send_to_sheets", lambda name, header, rows: sent.append((name, header, rows)) or "S1")
+    assert post_log(client).json()["sheet"] == "S1"
+    name, header, rows = sent[0]
+    assert name.endswith("UTC #7") and header == ["t_ms", "RPM", "SPD"]
+    assert rows == [[0.0, 800.0, 0.0], [1000.0, 810.5, ""]]
+
+
+def test_log_not_accepted_when_sheets_fail(client, monkeypatch, tmp_path):
+    def broken(*_):
+        raise RuntimeError("sheets down")
+    monkeypatch.setattr(main.logs, "send_to_sheets", broken)
+    assert post_log(client).status_code == 502  # прибор файл не удалит
+    assert len(list((tmp_path / "logs").glob("*.csv"))) == 1  # копия уже есть: журнал не потерян
+
+
+@pytest.mark.parametrize("body", [
+    b"", b"t_ms,RPM\n", b"time,RPM\n1,2\n", b"t_ms,RPM\n1,abc\n", b"t_ms,RPM\n1\n", b"t_ms,RPM\n1,nan\n",
+    b"t_ms,RPM\n1,inf\n", b"t_ms,RPM\n1,2\n3\n4,5\n",
+    b"t_ms,A,B,C,D,E,F,G,H,I\n" + b"1,1,1,1,1,1,1,1,1,1\n", b"\xff\xfe", b"t_ms,RPM\n" + b"1,2\n" * 200_000,
+])
+def test_bad_logs_are_rejected(client, body):
+    assert post_log(client, body).status_code == 422
+
+
+def test_log_needs_device_key(client):
+    assert post_log(client, key="x" * 32).status_code == 401
+    assert client.post("/api/device/log?trip=1", content=CSV).status_code == 401
+
+
+def test_sheets_script_is_called_with_token(monkeypatch):
+    import io
+    import logs
+    seen = {}
+
+    class Reply(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+
+    def fake_open(request, timeout):
+        seen.update(body=json.loads(request.data), timeout=timeout)
+        return Reply(b'{"ok": true, "sheet": "x"}')
+
+    monkeypatch.setenv("SHEETS_URL", "https://script.example/exec")
+    monkeypatch.setenv("SHEETS_TOKEN", "secret-token")
+    monkeypatch.setattr(logs.urllib.request, "urlopen", fake_open)
+    assert logs.send_to_sheets("n", ["t_ms", "A"], [[0.0, 1.0]]) == "x"
+    assert seen["body"]["token"] == "secret-token" and seen["body"]["rows"] == [[0.0, 1.0]]
+
+
+def test_torn_last_row_is_dropped(client):
+    answer = post_log(client, b"t_ms,RPM\n0,800.00\n1000")  # обрыв: у последней строки нет столбца
+    assert answer.status_code == 200 and answer.json()["rows"] == 1

@@ -58,6 +58,29 @@ class BlobStore:
             raise
 
 
+class LocalLogs:
+    def __init__(self, directory: str):
+        self.directory = Path(directory)
+
+    def save(self, name: str, data: bytes) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        (self.directory / name).write_bytes(data)
+
+
+class BlobLogs:
+    def save(self, name: str, data: bytes) -> None:
+        from vercel.blob import sync as blob
+
+        blob.put_blob("logs/" + name, data, access="private", content_type="text/csv", allow_overwrite=True)
+
+
+def logs():
+    """Копии принятых журналов (пригодятся для разбора позже)."""
+    if os.environ.get("VERCEL"):
+        return BlobLogs()
+    return LocalLogs(os.environ.get("LOGS_DIR", ".data/logs"))
+
+
 def store():
     # на Vercel диск временный: там только Blob, без запасного варианта
     if os.environ.get("VERCEL"):

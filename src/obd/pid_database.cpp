@@ -131,6 +131,7 @@ OBDParameter *trackParam(uint16_t pid)
 }
 
 uint8_t trackedParamCount() { return trackedCount; }
+OBDParameter *trackedParamAt(uint8_t index) { return index < trackedCount ? &params[index] : nullptr; }
 
 void initObdDatabase()
 {

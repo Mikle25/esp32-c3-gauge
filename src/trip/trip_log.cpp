@@ -105,6 +105,27 @@ static uint32_t fsFreeBytes() { return (uint32_t)(LittleFS.totalBytes() - Little
 
 static bool storageLow(uint32_t minFree) { return fsFreeBytes() < minFree; }
 
+size_t tripFinishedIds(uint32_t *ids, size_t max)
+{
+  if (!fsOk)
+    return 0;
+  static TripFile files[MAX_SCAN_FILES];
+  const size_t n = scanTripFiles(files, MAX_SCAN_FILES);
+  size_t count = 0;
+  char p[32];
+  for (size_t i = 0; i < n && count < max; i++)
+  {
+    tripPath(p, sizeof(p), files[i].id, "csv");
+    if (!(active && files[i].id == tripId) && LittleFS.exists(p) && (count == 0 || ids[count - 1] != files[i].id))
+      ids[count++] = files[i].id;
+  }
+  return count;
+}
+
+void tripCsvPath(char *buf, size_t size, uint32_t id) { tripPath(buf, size, id, "csv"); }
+
+void tripRemove(uint32_t id) { removeTrip(id); }
+
 // ---------- запись ----------
 // false — данные не записались (запись надо остановить)
 static bool flushCsv()

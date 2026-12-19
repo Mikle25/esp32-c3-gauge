@@ -15,6 +15,15 @@
 
 Пароль и ключ не должны попадать в репозиторий и в чат.
 
+## Google Sheets (журналы записи)
+Прибор отправляет журнал на сервер, сервер делает копию в Blob и кладёт строки в таблицу отдельным листом.
+Без этих переменных журнал просто сохраняется в Blob.
+1. Создать пустую таблицу Google Sheets → Расширения → Apps Script → вставить [apps_script.js](apps_script.js).
+2. Project Settings → Script properties → `TOKEN` = длинная случайная строка (`openssl rand -hex 24`).
+3. Deploy → New deployment → тип Web app, Execute as: Me, Who has access: Anyone. Скопировать адрес `.../exec`.
+4. Vercel → Environment Variables: `SHEETS_URL` = адрес из п. 3, `SHEETS_TOKEN` = тот же `TOKEN`. Redeploy.
+Любой, кто знает адрес и токен, может писать в таблицу: токен не публиковать. Сервер ждёт ответ таблицы до 25 с.
+
 ## Локально (из папки admin)
 ```bash
 cd api && ADMIN_PASSWORD=local-dev-password DEVICE_KEY=local-dev-device-key-000000 uv run --with-requirements requirements.txt --with uvicorn uvicorn main:app --port 8000
