@@ -1,6 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Publish from "@mui/icons-material/Publish";
+import Alert from "@mui/material/Alert";
+import AppBar from "@mui/material/AppBar";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import Chip from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
+import Container from "@mui/material/Container";
+import Stack from "@mui/material/Stack";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import TextField from "@mui/material/TextField";
+import Toolbar from "@mui/material/Toolbar";
+import Typography from "@mui/material/Typography";
 import { api } from "./api";
 import Log from "./Log";
 import Pids from "./Pids";
@@ -72,33 +88,64 @@ export default function Home() {
     setMessage("");
   }
 
+  const status = dirty ? "есть неопубликованные правки" : "всё опубликовано";
   return (
-    <main>
-      <h1>Gauge BMW</h1>
-      {screen === "loading" && <p role="status">загружаю…</p>}
-      {screen === "login" && (
-        <form onSubmit={login}>
-          <label>Пароль <input type="password" name="password" autoComplete="current-password" required /></label>{" "}
-          <button>Войти</button>
-        </form>
-      )}
-      {screen === "editor" && (
-        <>
-          <p>
-            <button aria-pressed={tab === "profiles"} onClick={() => setTab("profiles")}>Профили</button>{" "}
-            <button aria-pressed={tab === "pids"} onClick={() => setTab("pids")}>Параметры</button>{" "}
-            <button aria-pressed={tab === "log"} onClick={() => setTab("log")}>Журнал</button>{" "}
-            <button onClick={publish} disabled={busy || !dirty}>Опубликовать</button>{" "}
-            ревизия {settings.revision}{dirty ? ", есть неопубликованные правки" : ""}
-          </p>
-          <fieldset disabled={busy} style={{ border: 0, padding: 0 }}>
-            {tab === "profiles" && <Profiles settings={settings} catalog={catalog} onChange={change} />}
-            {tab === "pids" && <Pids settings={settings} catalog={catalog} onChange={change} />}
-            {tab === "log" && <Log settings={settings} catalog={catalog} onChange={change} />}
-          </fieldset>
-        </>
-      )}
-      <p role="alert" style={{ whiteSpace: "pre-line" }}>{message}</p>
-    </main>
+    <>
+      <AppBar position="sticky" color="default" elevation={1}>
+        <Toolbar sx={{ gap: 1 }}>
+          <Typography variant="h6" component="h1" sx={{ flexGrow: 1 }}>Gauge BMW</Typography>
+          {screen === "editor" && (
+            <>
+              <Chip size="small" color={dirty ? "warning" : "default"} label={`ревизия ${settings.revision}`}
+                sx={{ display: { xs: "none", sm: "inline-flex" } }} />
+              <Button variant="contained" startIcon={<Publish />} onClick={publish} disabled={busy || !dirty}>
+                Опубликовать
+              </Button>
+            </>
+          )}
+        </Toolbar>
+        {screen === "editor" && (
+          <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="fullWidth" aria-label="Разделы">
+            <Tab value="profiles" label="Профили" />
+            <Tab value="pids" label="Параметры" />
+            <Tab value="log" label="Журнал" />
+          </Tabs>
+        )}
+      </AppBar>
+
+      <Container maxWidth="lg" component="main" sx={{ py: 3 }}>
+        {screen === "loading" && <Box sx={{ textAlign: "center", py: 8 }} role="status"><CircularProgress /></Box>}
+
+        {screen === "login" && (
+          <Card variant="outlined" component="form" onSubmit={login} sx={{ maxWidth: 400, mx: "auto", mt: 4 }}>
+            <CardContent>
+              <Stack spacing={2}>
+                <Typography variant="h6">Вход</Typography>
+                <TextField type="password" name="password" label="Пароль" autoComplete="current-password" required autoFocus />
+                <Button type="submit" variant="contained">Войти</Button>
+              </Stack>
+            </CardContent>
+          </Card>
+        )}
+
+        {screen === "editor" && (
+          <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary" sx={{ display: { sm: "none" } }}>
+              ревизия {settings.revision}, {status}
+            </Typography>
+            <Box component="fieldset" disabled={busy} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+              {tab === "profiles" && <Profiles settings={settings} catalog={catalog} onChange={change} />}
+              {tab === "pids" && <Pids settings={settings} catalog={catalog} onChange={change} />}
+              {tab === "log" && <Log settings={settings} catalog={catalog} onChange={change} />}
+            </Box>
+          </Stack>
+        )}
+
+        {message && (
+          <Alert severity={/^(публикую|опубликовано)/.test(message) ? "success" : "error"}
+            sx={{ mt: 2, whiteSpace: "pre-line" }} role="alert">{message}</Alert>
+        )}
+      </Container>
+    </>
   );
 }

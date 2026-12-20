@@ -1,4 +1,24 @@
 import { useState } from "react";
+import Add from "@mui/icons-material/Add";
+import ArrowDownward from "@mui/icons-material/ArrowDownward";
+import ArrowUpward from "@mui/icons-material/ArrowUpward";
+import Delete from "@mui/icons-material/Delete";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import Checkbox from "@mui/material/Checkbox";
+import Chip from "@mui/material/Chip";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import IconButton from "@mui/material/IconButton";
+import List from "@mui/material/List";
+import ListItem from "@mui/material/ListItem";
+import ListItemButton from "@mui/material/ListItemButton";
+import ListItemText from "@mui/material/ListItemText";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import PidPicker, { pidOptions } from "./PidPicker";
 
 // пределы те же, что проверяют сервер и прибор
 const MAX_PROFILES = 4;
@@ -25,13 +45,7 @@ export default function Profiles({ settings, catalog, onChange }) {
   const page = profile.pages[n];
   const shown = page.show || page.pids; // порядок на экране
 
-  const options = [
-    ...catalog.filter((row) => !settings.pids?.[row.pid]),
-    ...Object.entries(settings.pids || {}).filter(([, item]) => !item.disabled).map(([pid, item]) => ({ ...item, pid })),
-  ].sort((a, b) => a.pid.localeCompare(b.pid));
-  // PID отключили или удалили, а на странице он остался: показываем, а не "пусто"
-  const missing = shown.filter((pid) => !options.some((row) => row.pid === pid))
-    .map((pid) => ({ pid, label: "?", description: "отключён или удалён, выберите другой" }));
+  const options = pidOptions(settings, catalog);
 
   const setProfiles = (next) => onChange({ ...settings, profiles: next });
   const setProfile = (next) => setProfiles(replaceAt(profiles, p, next));
@@ -60,81 +74,84 @@ export default function Profiles({ settings, catalog, onChange }) {
   }
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 32 }}>
-      <section>
-        <h2>Профили</h2>
-        {profiles.map((item, i) => (
-          <div key={i}>
-            <button aria-pressed={i === p} onClick={() => { setProfileIndex(i); setPageIndex(0); }}>
-              {item.name || "(без имени)"}
-            </button>
-          </div>
-        ))}
-        <p>
-          <button disabled={profiles.length >= MAX_PROFILES}
-            onClick={() => { setProfiles([...profiles, { name: "NEW", pages: [newPage()] }]); setProfileIndex(profiles.length); setPageIndex(0); }}>
-            Добавить профиль
-          </button>
-        </p>
-      </section>
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "minmax(260px, 340px) 1fr" }, alignItems: "start" }}>
+      <Card variant="outlined">
+        <CardContent>
+          <Typography variant="h6" gutterBottom>Профили</Typography>
+          <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: "wrap", mb: 2 }}>
+            {profiles.map((item, i) => (
+              <Chip key={i} label={item.name || "(без имени)"} color={i === p ? "primary" : "default"}
+                variant={i === p ? "filled" : "outlined"} onClick={() => { setProfileIndex(i); setPageIndex(0); }} />
+            ))}
+            <Chip icon={<Add />} label="Добавить" variant="outlined" disabled={profiles.length >= MAX_PROFILES}
+              onClick={() => { setProfiles([...profiles, { name: "NEW", pages: [newPage()] }]); setProfileIndex(profiles.length); setPageIndex(0); }} />
+          </Stack>
 
-      <section>
-        <h2>
-          <input aria-label="Название профиля" maxLength={15} value={profile.name}
-            onChange={(e) => setProfile({ ...profile, name: e.target.value })} />
-        </h2>
-        <button disabled={profiles.length === 1}
-          onClick={() => window.confirm(`Удалить профиль ${profile.name}?`) && setProfiles(removeAt(profiles, p))}>
-          Удалить профиль
-        </button>
-        <ol>
-          {profile.pages.map((item, i) => (
-            <li key={i}>
-              <button aria-pressed={i === n} onClick={() => setPageIndex(i)}>{item.label || "(без названия)"}</button>{" "}
-              <button aria-label="Выше" disabled={i === 0}
-                onClick={() => { setProfile({ ...profile, pages: move(profile.pages, i, i - 1) }); setPageIndex(i - 1); }}>↑</button>
-              <button aria-label="Ниже" disabled={i === profile.pages.length - 1}
-                onClick={() => { setProfile({ ...profile, pages: move(profile.pages, i, i + 1) }); setPageIndex(i + 1); }}>↓</button>
-            </li>
-          ))}
-        </ol>
-        <button disabled={profile.pages.length >= MAX_PAGES}
-          onClick={() => { setProfile({ ...profile, pages: [...profile.pages, newPage()] }); setPageIndex(profile.pages.length); }}>
-          Добавить страницу
-        </button>
-      </section>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <TextField label="Название профиля" value={profile.name} slotProps={{ htmlInput: { maxLength: 15 } }}
+              onChange={(e) => setProfile({ ...profile, name: e.target.value })} />
+            <IconButton aria-label="Удалить профиль" color="error" disabled={profiles.length === 1}
+              onClick={() => window.confirm(`Удалить профиль ${profile.name}?`) && setProfiles(removeAt(profiles, p))}>
+              <Delete />
+            </IconButton>
+          </Stack>
 
-      <section>
-        <h2>Страница</h2>
-        <p>
-          <label>Название <input maxLength={31} value={page.label}
-            onChange={(e) => setPage({ ...page, label: e.target.value })} /></label>
-        </p>
-        {SLOTS.map((slot) => {
-          const pid = shown[slot] || "";
-          return (
-            <p key={slot}>
-              <label>{slot + 1}. <select value={pid} onChange={(e) => setSlot(slot, e.target.value)}
-                style={{ maxWidth: 360 }} disabled={slot > shown.length}>
-                <option value="">— пусто —</option>
-                {[...missing, ...options].map((row) => (
-                  <option key={row.pid} value={row.pid} disabled={row.pid !== pid && shown.includes(row.pid)}>
-                    {row.label} · {row.pid} · {row.description}
-                  </option>
-                ))}
-              </select></label>{" "}
-              {pid && (
-                <label><input type="checkbox" checked={!page.hideLabels?.includes(pid)}
-                  onChange={(e) => toggleLabel(pid, e.target.checked)} /> подпись</label>
-              )}
-            </p>
-          );
-        })}
-        <button disabled={profile.pages.length === 1}
-          onClick={() => window.confirm(`Удалить страницу ${page.label}?`) && setProfile({ ...profile, pages: removeAt(profile.pages, n) })}>
-          Удалить страницу
-        </button>
-      </section>
-    </div>
+          <Typography variant="subtitle2" sx={{ mt: 2 }}>Страницы</Typography>
+          <List dense disablePadding>
+            {profile.pages.map((item, i) => (
+              <ListItem key={i} disableGutters disablePadding secondaryAction={
+                <>
+                  <IconButton size="small" aria-label="Выше" disabled={i === 0}
+                    onClick={() => { setProfile({ ...profile, pages: move(profile.pages, i, i - 1) }); setPageIndex(i - 1); }}>
+                    <ArrowUpward fontSize="small" />
+                  </IconButton>
+                  <IconButton size="small" aria-label="Ниже" disabled={i === profile.pages.length - 1}
+                    onClick={() => { setProfile({ ...profile, pages: move(profile.pages, i, i + 1) }); setPageIndex(i + 1); }}>
+                    <ArrowDownward fontSize="small" />
+                  </IconButton>
+                </>
+              }>
+                <ListItemButton selected={i === n} onClick={() => setPageIndex(i)} sx={{ borderRadius: 1, pr: 11 }}>
+                  <ListItemText primary={item.label || "(без названия)"} />
+                </ListItemButton>
+              </ListItem>
+            ))}
+          </List>
+          <Button startIcon={<Add />} sx={{ mt: 1 }} disabled={profile.pages.length >= MAX_PAGES}
+            onClick={() => { setProfile({ ...profile, pages: [...profile.pages, newPage()] }); setPageIndex(profile.pages.length); }}>
+            Добавить страницу
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={2}>
+            <Typography variant="h6">Страница</Typography>
+            <TextField label="Название" value={page.label} slotProps={{ htmlInput: { maxLength: 31 } }}
+              onChange={(e) => setPage({ ...page, label: e.target.value })} />
+            {SLOTS.map((slot) => {
+              const pid = shown[slot] || "";
+              return (
+                <Stack key={slot} direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" } }}>
+                  <PidPicker label={`Значение ${slot + 1}`} value={pid} options={options} taken={shown} clearable
+                    disabled={slot > shown.length} onChange={(next) => setSlot(slot, next)} />
+                  {pid && (
+                    <FormControlLabel sx={{ flexShrink: 0, mr: 0 }} label="подпись"
+                      control={<Checkbox checked={!page.hideLabels?.includes(pid)} onChange={(e) => toggleLabel(pid, e.target.checked)} />} />
+                  )}
+                </Stack>
+              );
+            })}
+            <div>
+              <Button color="error" startIcon={<Delete />} disabled={profile.pages.length === 1}
+                onClick={() => window.confirm(`Удалить страницу ${page.label}?`) && setProfile({ ...profile, pages: removeAt(profile.pages, n) })}>
+                Удалить страницу
+              </Button>
+            </div>
+          </Stack>
+        </CardContent>
+      </Card>
+    </Box>
   );
 }

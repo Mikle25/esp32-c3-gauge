@@ -1,4 +1,18 @@
 import { useState } from "react";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import List from "@mui/material/List";
+import ListItem from "@mui/material/ListItem";
+import ListItemButton from "@mui/material/ListItemButton";
+import ListItemText from "@mui/material/ListItemText";
+import MenuItem from "@mui/material/MenuItem";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
 
 const DATA_TYPES = ["BITFIELD", "unsigned char", "signed char", "unsigned int",
   "signed int", "unsigned long", "signed long"];
@@ -23,22 +37,37 @@ function Editor({ pid, record, fromTable, onSave, onCancel }) {
   }
 
   return (
-    <form onSubmit={save}>
-      <h3>PID {pid}</h3>
-      {TEXT_FIELDS.map(([name, title, max]) => (
-        <p key={name}><label>{title} <input maxLength={max} value={form[name]} onChange={(e) => set(name, e.target.value)} /></label></p>
-      ))}
-      <p><label>Тип данных <select value={form.data_type} disabled={fromTable} onChange={(e) => set("data_type", e.target.value)}>
-        {DATA_TYPES.map((type) => <option key={type}>{type}</option>)}
-      </select></label></p>
-      {NUMBER_FIELDS.map(([name, title]) => (
-        <p key={name}><label>{title} <input type="number" step="any" required value={form[name]} onChange={(e) => set(name, e.target.value)} /></label></p>
-      ))}
-      <p><label><input type="checkbox" checked={Boolean(form.checked)} onChange={(e) => set("checked", e.target.checked)} /> проверен на машине</label></p>
-      <p><label><input type="checkbox" checked={Boolean(form.disabled)} onChange={(e) => set("disabled", e.target.checked)} /> отключён</label></p>
-      <button>Сохранить правку</button>{" "}
-      <button type="button" onClick={onCancel}>Отмена</button>
-    </form>
+    <Card variant="outlined" component="form" onSubmit={save}>
+      <CardContent>
+        <Stack spacing={2}>
+          <Typography variant="h6">PID {pid}</Typography>
+          {TEXT_FIELDS.map(([name, title, max]) => (
+            <TextField key={name} label={title} value={form[name]} slotProps={{ htmlInput: { maxLength: max } }}
+              onChange={(e) => set(name, e.target.value)} />
+          ))}
+          <TextField select label="Тип данных" value={form.data_type} disabled={fromTable}
+            onChange={(e) => set("data_type", e.target.value)}>
+            {DATA_TYPES.map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>)}
+          </TextField>
+          <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(4, 1fr)" } }}>
+            {NUMBER_FIELDS.map(([name, title]) => (
+              <TextField key={name} type="number" label={title} required value={form[name]}
+                slotProps={{ htmlInput: { step: "any" } }} onChange={(e) => set(name, e.target.value)} />
+            ))}
+          </Box>
+          <Stack>
+            <FormControlLabel label="проверен на машине"
+              control={<Checkbox checked={Boolean(form.checked)} onChange={(e) => set("checked", e.target.checked)} />} />
+            <FormControlLabel label="отключён"
+              control={<Checkbox checked={Boolean(form.disabled)} onChange={(e) => set("disabled", e.target.checked)} />} />
+          </Stack>
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" variant="contained">Сохранить правку</Button>
+            <Button onClick={onCancel}>Отмена</Button>
+          </Stack>
+        </Stack>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -66,28 +95,37 @@ export default function Pids({ settings, catalog, onChange }) {
   }
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 32 }}>
-      <section>
-        <p>Правки прибор получит при следующем SYNC. Не больше 24 параметров.</p>
-        <p><label>Поиск <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="номер, подпись или описание" /></label></p>
-        <form onSubmit={(e) => { e.preventDefault(); setSelected(newPid.toUpperCase()); setNewPid(""); }}>
-          <label>Новый PID <input value={newPid} onChange={(e) => setNewPid(e.target.value)} pattern="[0-9A-Fa-f]{4}" required size={6} /></label>{" "}
-          <button>Открыть</button>
-        </form>
-        <p>{needle ? `найдено: ${found.length}` : "ниже ваши правки; остальное — через поиск"}</p>
-        <ul>
-          {found.slice(0, LIMIT).map((row) => (
-            <li key={row.pid}>
-              <button onClick={() => setSelected(row.pid)}>{row.pid} · {row.label}</button> {row.description}
-              {row.disabled ? " (отключён)" : ""}
-              {overrides[row.pid] && (
-                <> <button onClick={() => reset(row.pid)}>{inCatalog.has(row.pid) ? "Вернуть как в таблице" : "Удалить"}</button></>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: selected ? "1fr 1fr" : "1fr" }, alignItems: "start" }}>
+      <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={2}>
+            <Typography color="text.secondary">Правки прибор получит при следующем SYNC. Не больше 24 параметров.</Typography>
+            <TextField type="search" label="Поиск" value={query} placeholder="номер, подпись или описание"
+              onChange={(e) => setQuery(e.target.value)} />
+            <Stack component="form" direction="row" spacing={1}
+              onSubmit={(e) => { e.preventDefault(); setSelected(newPid.toUpperCase()); setNewPid(""); }}>
+              <TextField label="Новый PID" value={newPid} required onChange={(e) => setNewPid(e.target.value)}
+                slotProps={{ htmlInput: { pattern: "[0-9A-Fa-f]{4}", maxLength: 4 } }} sx={{ maxWidth: 160 }} />
+              <Button type="submit" variant="outlined">Открыть</Button>
+            </Stack>
+            <Typography variant="body2" color="text.secondary">
+              {needle ? `найдено: ${found.length}` : "ниже ваши правки; остальное — через поиск"}
+            </Typography>
+            <List disablePadding>
+              {found.slice(0, LIMIT).map((row) => (
+                <ListItem key={row.pid} disableGutters divider secondaryAction={overrides[row.pid] && (
+                  <Button size="small" onClick={() => reset(row.pid)}>{inCatalog.has(row.pid) ? "Вернуть" : "Удалить"}</Button>
+                )}>
+                  <ListItemButton selected={row.pid === selected} onClick={() => setSelected(row.pid)} sx={{ pr: overrides[row.pid] ? 11 : 2 }}>
+                    <ListItemText primary={`${row.pid} · ${row.label}${row.disabled ? " (отключён)" : ""}`} secondary={row.description} />
+                  </ListItemButton>
+                </ListItem>
+              ))}
+            </List>
+          </Stack>
+        </CardContent>
+      </Card>
       {selected && <Editor key={selected} pid={selected} record={current} fromTable={inCatalog.has(selected)} onSave={save} onCancel={() => setSelected("")} />}
-    </div>
+    </Box>
   );
 }
