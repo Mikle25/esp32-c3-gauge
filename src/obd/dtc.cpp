@@ -1,5 +1,6 @@
 #include "hal/log.h"
 #include "obd/dtc.h"
+#include "app/fake_car.h"
 #include "ble/ble_transport.h"
 #include "config/timing_config.h"
 #include "obd/obd_poller.h"
@@ -21,6 +22,14 @@ void clearDTCs()
 
 bool requestDTCs()
 {
+#ifdef FAKE_CAR
+  if (fakeCarOn()) // проверка на столе: две ошибки, как будто их прислала машина
+  {
+    clearDTCs();
+    parseDTCResponse("5902FF29E000080212080C");
+    return true;
+  }
+#endif
   if (!connected || isAwaitingPollResponse())
     return false;
 

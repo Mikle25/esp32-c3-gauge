@@ -10,7 +10,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 HERE = Path(__file__).resolve().parent
 MAX_PROFILES, MAX_PAGES, PAGE_PIDS = 4, 12, 4
 MAX_DISTINCT_PIDS = 40
-MAX_OVERRIDES = 24
+MAX_OVERRIDES = 40
 MAX_LOG_PIDS = 8
 MIN_LOG_INTERVAL_MS, MAX_LOG_INTERVAL_MS = 200, 60000
 LOG_MS_PER_REQUEST = 250  # расчёт: запрос к машине ~250 мс и несёт 2 PID; один запрос на цикл оставлен тревогам
@@ -79,6 +79,7 @@ class PidOverride(Strict):
     decimals: int = Field(ge=0, le=6)
     disabled: bool = False
     checked: bool = False  # проверен на машине
+    auto: bool = False  # описание вложено из каталога мотора: при публикации собирается заново
 
     @model_validator(mode="after")
     def check_divide(self):

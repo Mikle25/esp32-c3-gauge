@@ -31,7 +31,7 @@ LinkStatus getLinkStatus()
 
 bool blinkPhaseOn() { return (millis() / MENU_BLINK_MS) % 2; }
 
-uint16_t dtcShortCode(uint8_t idx) { return (uint16_t)(dtcList[idx].code >> 8); }
+uint32_t dtcCode(uint8_t idx) { return dtcList[idx].code & 0xFFFFFF; }
 
 char dtcStatusChar(uint8_t idx)
 {

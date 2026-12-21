@@ -99,7 +99,7 @@ export default function Pids({ settings, catalog, onChange }) {
       <Card variant="outlined">
         <CardContent>
           <Stack spacing={2}>
-            <Typography color="text.secondary">Правки прибор получит при следующем SYNC. Не больше 24 параметров.</Typography>
+            <Typography color="text.secondary">Правки прибор получит при следующем SYNC. Не больше 40 параметров, считая описания из каталога мотора.</Typography>
             <TextField type="search" label="Поиск" value={query} placeholder="номер, подпись или описание"
               onChange={(e) => setQuery(e.target.value)} />
             <Stack component="form" direction="row" spacing={1}

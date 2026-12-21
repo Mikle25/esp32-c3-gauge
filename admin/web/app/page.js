@@ -18,6 +18,7 @@ import TextField from "@mui/material/TextField";
 import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { api } from "./api";
+import Engine from "./Engine";
 import Log from "./Log";
 import Pids from "./Pids";
 import Profiles from "./Profiles";
@@ -109,6 +110,7 @@ export default function Home() {
             <Tab value="profiles" label="Профили" />
             <Tab value="pids" label="Параметры" />
             <Tab value="log" label="Журнал" />
+            <Tab value="engine" label="Ошибки" />
           </Tabs>
         )}
       </AppBar>
@@ -137,6 +139,7 @@ export default function Home() {
               {tab === "profiles" && <Profiles settings={settings} catalog={catalog} onChange={change} />}
               {tab === "pids" && <Pids settings={settings} catalog={catalog} onChange={change} />}
               {tab === "log" && <Log settings={settings} catalog={catalog} onChange={change} />}
+              {tab === "engine" && <Engine onUploaded={async () => setCatalog(await api("/api/pids"))} />}
             </Box>
           </Stack>
         )}

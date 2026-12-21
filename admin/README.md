@@ -24,6 +24,17 @@
 4. Vercel → Environment Variables: `SHEETS_URL` = адрес из п. 3, `SHEETS_TOKEN` = тот же `TOKEN`. Redeploy.
 Любой, кто знает адрес и токен, может писать в таблицу: токен не публиковать. Сервер ждёт ответ таблицы до 25 с.
 
+## Параметры и ошибки вашего мотора
+Каталог параметров и словарь ошибок берутся из базы [bmw-unified-db](https://github.com/gediz/bmw-unified-db)
+(файл `bmw.sqlite.gz` из релизов, распаковать). Данные принадлежат BMW: в репозиторий не добавлять.
+```bash
+python3 tools/import_engine_data.py путь/к/bmw.sqlite mevd1724
+```
+Получатся `.data/engine/mevd1724/catalog.json` и `dtc.txt` (папка не в git). Загрузить их в админке:
+вкладка «Ошибки» → «Файлы мотора». После этого в списках PID только то, что есть у этого мотора,
+при публикации описания новых PID вкладываются в настройки, а SYNC на приборе скачивает словарь ошибок.
+`mevd1724` — блок мотора N20.
+
 ## Локально (из папки admin)
 ```bash
 cd api && ADMIN_PASSWORD=local-dev-password DEVICE_KEY=local-dev-device-key-000000 uv run --with-requirements requirements.txt --with uvicorn uvicorn main:app --port 8000

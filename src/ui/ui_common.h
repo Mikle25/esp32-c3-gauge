@@ -14,8 +14,8 @@ LinkStatus getLinkStatus();
 // true в "включённой" фазе мигания курсора
 bool blinkPhaseOn();
 
-// Код DTC для показа (4 hex, старшие 2 байта) и статус: 'C' confirmed, 'P' pending, ' '
-uint16_t dtcShortCode(uint8_t idx);
+// Код DTC для показа (все 3 байта: у разных ошибок старшие 2 часто совпадают) и статус: 'C' confirmed, 'P' pending, ' '
+uint32_t dtcCode(uint8_t idx);
 char dtcStatusChar(uint8_t idx);
 
 // ---- тревоги монитора здоровья ----

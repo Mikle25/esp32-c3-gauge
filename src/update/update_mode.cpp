@@ -14,6 +14,7 @@
 #include "data/profiles.h"
 #include "gauge_core/manifest.h"
 #include "hal/log.h"
+#include "obd/dtc_text.h"
 #include "trip/trip_log.h"
 #include "ui/display.h"
 #include "update/cloud_certs.h"
@@ -266,6 +267,38 @@ void runWifiTest(const char *cloudUrl)
 }
 
 // Скачивает настройки из админки и сохраняет. Возвращает строку для экрана.
+// Словарь ошибок мотора: не обязателен, при любой неудаче остаётся прежний
+static const char *syncFaults(const String &key)
+{
+  WiFiClientSecure client;
+  client.setCACert(CLOUD_ROOT_CAS);
+  HTTPClient http;
+  if (!http.begin(client, String(ADMIN_URL) + "/api/device/dtc"))
+    return ", NO FAULT LIST";
+  http.addHeader("Authorization", "Bearer " + key);
+  const int code = http.GET();
+  LOGI("SYNC", "dtc -> %d", code);
+  const int size = http.getSize();
+  if (code == HTTP_CODE_NOT_FOUND)
+    return "";
+  if (code != HTTP_CODE_OK || size == 0 || size > (int)DTC_MAX_BYTES) // size -1: сервер длину не сообщил
+    return ", NO FAULT LIST";
+  // shortcut: словарь того же размера считаем прежним, чтобы не переписывать флеш; иначе нужен хэш
+  File current = LittleFS.exists(DTC_FILE) ? LittleFS.open(DTC_FILE, FILE_READ) : File();
+  if (current && (int)current.size() == size)
+    return "";
+  current.close();
+  File file = LittleFS.open(DTC_TEMP_FILE, FILE_WRITE);
+  const int length = file ? http.writeToStream(&file) : -1; // обрыв даёт отрицательный код
+  const bool written = length > 0 && length <= (int)DTC_MAX_BYTES && (size < 0 || length == size);
+  file.close();
+  http.end();
+  if (written && LittleFS.rename(DTC_TEMP_FILE, DTC_FILE))
+    return "";
+  LittleFS.remove(DTC_TEMP_FILE);
+  return ", NO FAULT LIST";
+}
+
 static String syncSettings(const String &key)
 {
   WiFiClientSecure client;
@@ -286,12 +319,13 @@ static String syncSettings(const String &key)
     return "SETTINGS TOO BIG";
   String body = http.getString(); // обрезанный ответ не пройдёт разбор JSON
   http.end();
+  client.stop(); // освободить память TLS до второго соединения (словарь ошибок)
 
   uint32_t revision = 0;
   switch (saveSettings(body.c_str(), body.length(), &revision))
   {
-  case SAVE_OK:        return "SAVED REVISION " + String(revision);
-  case SAVE_UNCHANGED: return "UP TO DATE, REV " + String(revision);
+  case SAVE_OK:        return "SAVED REVISION " + String(revision) + syncFaults(key);
+  case SAVE_UNCHANGED: return "UP TO DATE, REV " + String(revision) + syncFaults(key);
   case SAVE_REJECTED:  return "BAD SETTINGS";
   default:             return "SAVE FAILED";
   }

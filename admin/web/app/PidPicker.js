@@ -9,14 +9,15 @@ export function pidOptions(settings, catalog) {
   ].sort((a, b) => a.pid.localeCompare(b.pid));
 }
 
-const title = (row) => `${row.label} · ${row.pid} · ${row.description}`;
+const title = (row) => `${row.label} · ${row.pid} · ${row.description}${row.absent ? " (нет у мотора)" : ""}`;
 
 // Выбор PID с поиском. value — "4807" или "" (пусто); taken — PID, которые уже выбраны в других местах.
 // PID, который отключили или удалили, а в настройках он остался, показываем, а не "пусто".
 export default function PidPicker({ label, value, options, taken = [], clearable = false, disabled = false, onChange }) {
-  const all = value && !options.some((row) => row.pid === value)
-    ? [{ pid: value, label: "?", description: "отключён или удалён, выберите другой" }, ...options]
-    : options;
+  const offered = options.filter((row) => !row.absent || row.pid === value);
+  const all = value && !offered.some((row) => row.pid === value)
+    ? [{ pid: value, label: "?", description: "отключён или удалён, выберите другой" }, ...offered]
+    : offered;
   return (
     <Autocomplete
       options={all}

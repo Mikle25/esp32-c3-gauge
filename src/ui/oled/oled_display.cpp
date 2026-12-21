@@ -7,6 +7,7 @@
 #include "config/timing_config.h"
 #include "data/profiles.h"
 #include "obd/dtc.h"
+#include "obd/dtc_text.h"
 #include "obd/pid_database.h"
 #include "trip/trip_log.h"
 #include <Arduino.h>
@@ -474,6 +475,28 @@ static void drawMenuErrors()
     display.print("BACK");
 }
 
+// Строка длиннее экрана едет справа налево по кругу
+static void drawScrolling(const char *text, int16_t y)
+{
+    const int16_t width = (int16_t)(strlen(text) * 6); // шрифт 6 пикселей на знак
+    display.setTextWrap(false);
+    if (width <= SCREEN_WIDTH)
+    {
+        display.setCursor(0, y);
+        display.print(text);
+    }
+    else
+    {
+        const int16_t gap = 32;
+        const int16_t x = -(int16_t)((millis() / SCROLL_PERIOD_MS) % (uint32_t)(width + gap));
+        display.setCursor(x, y);
+        display.print(text);
+        display.setCursor(x + width + gap, y);
+        display.print(text);
+    }
+    display.setTextWrap(true);
+}
+
 static void drawMenuErrorResult()
 {
     display.setTextSize(1);
@@ -490,10 +513,11 @@ static void drawMenuErrorResult()
         return;
     }
 
-    // Список кодов
+    // Список кодов; нижняя строка — описание выбранного
     const uint8_t lineH = 10;
     const uint8_t y0 = 12;
-    uint8_t visible = (64 - y0) / lineH;
+    const uint8_t textY = 56;
+    uint8_t visible = (textY - y0) / lineH;
 
     uint8_t first = 0;
     if (errorListCursor >= visible)
@@ -514,9 +538,8 @@ static void drawMenuErrorResult()
             }
         }
 
-        // Показываем только 4 hex-символа (старшие 2 байта), т.к. третий обычно 00
         char buf[8];
-        snprintf(buf, sizeof(buf), "%04X", dtcShortCode(idx));
+        snprintf(buf, sizeof(buf), "%06lX", (unsigned long)dtcCode(idx));
         display.setCursor(10, y);
         display.print(buf);
 
@@ -524,6 +547,9 @@ static void drawMenuErrorResult()
         display.setCursor(50, y);
         display.print(dtcStatusChar(idx));
     }
+
+    if (errorListCursor < dtcCount)
+        drawScrolling(dtcText(dtcCode(errorListCursor)), textY);
 }
 
 static void drawMenuHealth()

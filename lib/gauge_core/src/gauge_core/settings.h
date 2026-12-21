@@ -13,7 +13,7 @@ constexpr uint8_t PROFILE_NAME_LEN = 16; // с завершающим нулём
 constexpr uint8_t PAGE_LABEL_LEN = 32;
 // Разных PID на всех страницах: слоты значений общие с тревогами и журналом
 constexpr uint8_t MAX_SETTINGS_PIDS = 40;
-constexpr uint8_t MAX_PID_OVERRIDES = 24;
+constexpr uint8_t MAX_PID_OVERRIDES = 40; // правки и описания из каталога мотора
 constexpr uint8_t MAX_LOG_PIDS = 8;
 constexpr uint32_t MIN_LOG_INTERVAL_MS = 200;
 constexpr uint32_t MAX_LOG_INTERVAL_MS = 60000;

@@ -18,6 +18,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("SETTINGS_DIR", str(tmp_path))
     monkeypatch.setenv("LOGS_DIR", str(tmp_path / "logs"))
     monkeypatch.delenv("SHEETS_URL", raising=False)
+    monkeypatch.setenv("ENGINE_DIR", str(tmp_path / "engine"))
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setattr(main, "LOGIN_DELAY_S", 0)
     return TestClient(main.app)
@@ -47,7 +48,8 @@ def test_health(client):
 
 @pytest.mark.parametrize("method,path", [("get", "/api/settings"), ("get", "/api/pids"),
                                          ("post", "/api/publish"), ("get", "/api/device/settings"),
-                                         ("post", "/api/device/log?trip=1")])
+                                         ("post", "/api/device/log?trip=1"),
+                                         ("post", "/api/engine"), ("get", "/api/dtc?q=ab"), ("get", "/api/device/dtc")])
 def test_closed_without_credentials(client, method, path):
     assert getattr(client, method)(path).status_code == 401
 
@@ -156,7 +158,7 @@ def test_table_pid_keeps_its_data_type(admin):
 
 def test_rejects_too_many_overrides(admin):
     settings = factory()
-    settings["pids"] = {f"1{i:03d}": override() for i in range(25)}
+    settings["pids"] = {f"1{i:03d}": override() for i in range(41)}
     assert admin.post("/api/publish", json=settings).status_code == 422
 
 
@@ -266,3 +268,87 @@ def test_sheets_script_is_called_with_token(monkeypatch):
 def test_torn_last_row_is_dropped(client):
     answer = post_log(client, b"t_ms,RPM\n0,800.00\n1000")  # обрыв: у последней строки нет столбца
     assert answer.status_code == 200 and answer.json()["rows"] == 1
+
+
+def item(pid, **changes):
+    return {"pid": pid, "label": "NEWX", "description": "d" * 100, "units": "bar", "data_type": "unsigned int",
+            "multiply": 0.001, "divide": 1.0, "add": 0.0, "decimals": 2} | changes
+
+
+COOLANT = item("4300", label="TMOT", units="C", data_type="unsigned char", multiply=0.75, add=-48.0, decimals=0)
+
+
+def upload(client, catalog=None, dtc="021208 DME coding missing\n29E000 Mixture too lean\n"):
+    return client.post("/api/engine", json={"catalog": catalog or [COOLANT, item("4B32")], "dtc": dtc})
+
+
+def test_engine_files_change_picker_and_device_gets_faults(admin):
+    assert admin.get("/api/device/dtc", headers={"Authorization": f"Bearer {DEVICE_KEY}"}).status_code == 404
+    assert upload(admin).json() == {"parameters": 2, "faults": 2}
+    rows = {row["pid"]: row for row in admin.get("/api/pids").json()}
+    assert sorted(pid for pid, row in rows.items() if not row.get("absent")) == ["4300", "4B32"]
+    assert rows["4807"]["absent"]  # нет у мотора: в списках выбора не предлагается
+    assert rows["4300"]["label"] == "CLNT"  # формула та же: остаётся наша подпись
+    assert admin.get("/api/dtc?q=29e0").json() == [{"code": "29E000", "text": "Mixture too lean"}]
+    answer = admin.get("/api/device/dtc", headers={"Authorization": f"Bearer {DEVICE_KEY}"})
+    assert answer.text.startswith("021208 ")
+
+
+def test_publish_embeds_only_needed_definitions(admin):
+    upload(admin)
+    settings = factory()
+    first_page(settings)["pids"] = ["4300", "4B32"]
+    first_page(settings).pop("show", None)
+    first_page(settings).pop("hideLabels", None)
+    assert admin.post("/api/publish", json=settings).status_code == 200
+    published = json.loads(device_get(admin).content)
+    assert list(published["pids"]) == ["4B32"]  # 4300 прибор и так знает
+    assert len(published["pids"]["4B32"]["description"]) == 60
+
+    first_page(published)["pids"] = ["4300"]  # убрали со страницы — описание уходит из настроек
+    assert admin.post("/api/publish", json=published).status_code == 200
+    assert "pids" not in json.loads(device_get(admin).content)
+
+
+def test_publish_still_reports_bad_settings(admin):
+    upload(admin)
+    settings = factory()
+    first_page(settings)["pids"] = ["1234"]
+    first_page(settings).pop("show", None)
+    first_page(settings).pop("hideLabels", None)
+    answer = admin.post("/api/publish", json=settings)
+    assert answer.status_code == 422 and "1234" in answer.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("catalog,dtc", [
+    ([item("0000")], "021208 x\n"), ([item("4B32"), item("4B32")], "021208 x\n"),
+    ([item("4B32", divide=0)], "021208 x\n"), ([item("4B32")], "nonsense\n"), ([item("4B32")], ""),
+    ([item("4B32")], "29E000 x\n021208 y\n"), ([item("4B32")], "021208 x\n021208 y\n"),
+])
+def test_bad_engine_files_are_rejected(admin, catalog, dtc):
+    assert upload(admin, catalog, dtc).status_code == 422
+
+
+def test_new_catalog_replaces_embedded_but_keeps_own_edits(admin):
+    upload(admin)
+    settings = factory()
+    settings["log"] = {"pids": ["4B32", "4300"], "intervalMs": 1000}
+    assert admin.post("/api/publish", json=settings).status_code == 200
+    published = json.loads(device_get(admin).content)
+    assert published["pids"]["4B32"]["auto"] is True
+
+    upload(admin, [COOLANT, item("4B32", multiply=0.5)])  # формулу в каталоге исправили
+    assert admin.post("/api/publish", json=published).status_code == 200
+    again = json.loads(device_get(admin).content)
+    assert again["pids"]["4B32"]["multiply"] == 0.5
+
+    again["pids"]["4B32"] = override(multiply=7)  # правка владельца (без auto) сильнее каталога
+    assert admin.post("/api/publish", json=again).status_code == 200
+    assert json.loads(device_get(admin).content)["pids"]["4B32"]["multiply"] == 7
+
+
+def test_publish_with_wrong_types_is_rejected_not_crashed(admin):
+    upload(admin)
+    settings = factory()
+    settings["log"] = {"pids": [1, "4807"], "intervalMs": 1000}
+    assert admin.post("/api/publish", json=settings).status_code == 422

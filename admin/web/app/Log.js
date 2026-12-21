@@ -25,7 +25,7 @@ export default function Log({ settings, catalog, onChange }) {
   const options = pidOptions(settings, catalog);
   const floor = minInterval(pids.length);
   const set = (log) => onChange({ ...settings, log: { ...settings.log, ...log } });
-  const add = () => set({ pids: [...pids, options.find((row) => !pids.includes(row.pid) && row.pid !== DEFAULT_PID)?.pid ?? DEFAULT_PID] });
+  const add = () => set({ pids: [...pids, options.find((row) => !row.absent && !pids.includes(row.pid) && row.pid !== DEFAULT_PID)?.pid ?? DEFAULT_PID] });
 
   return (
     <Card variant="outlined">

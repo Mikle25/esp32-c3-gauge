@@ -7,12 +7,14 @@ import time
 from typing import Annotated
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 import auth
+import engine
 import logs
-from settings_model import CATALOG, FACTORY, Settings
-from storage import Conflict, store
+from settings_model import FACTORY, Settings
+from storage import Conflict, engine_files, store
 from storage import logs as log_copies
 
 LOGIN_DELAY_S = 1  # замедляет подбор пароля
@@ -55,12 +57,51 @@ def current_settings() -> dict:
 
 @app.get("/api/pids", dependencies=[Depends(auth.require_admin)])
 def pid_catalog() -> list:
-    return CATALOG
+    return engine.picker_rows(engine.read_catalog(engine_files().load(engine.CATALOG_NAME)))
+
+
+class EngineUpload(BaseModel):
+    catalog: list = Field(max_length=engine.MAX_CATALOG)
+    dtc: str = Field(max_length=engine.MAX_DTC_BYTES)
+
+
+@app.post("/api/engine", dependencies=[Depends(auth.require_admin)])
+def upload_engine(body: EngineUpload) -> dict:
+    try:
+        catalog, dtc = engine.check_catalog(body.catalog), engine.check_dtc(body.dtc)
+    except (engine.BadFile, ValidationError) as error:
+        detail = str(error) if isinstance(error, engine.BadFile) else "catalog has a bad parameter"
+        raise HTTPException(422, detail) from None
+    files = engine_files()
+    files.save(engine.CATALOG_NAME, catalog)
+    files.save(engine.DTC_NAME, dtc)
+    return {"parameters": len(body.catalog), "faults": dtc.count(b"\n")}
+
+
+@app.get("/api/dtc", dependencies=[Depends(auth.require_admin)])
+def find_faults(q: Annotated[str, Query(min_length=2, max_length=60)]) -> list:
+    lines = (engine_files().load(engine.DTC_NAME) or b"").decode("ascii").splitlines()
+    needle = q.lower()
+    return [{"code": line[:6], "text": line[7:]} for line in lines if needle in line.lower()][:50]
+
+
+@app.get("/api/device/dtc", dependencies=[Depends(auth.require_device)])
+def device_dtc() -> Response:
+    data = engine_files().load(engine.DTC_NAME)
+    if not data:
+        raise HTTPException(404, "no fault list uploaded")
+    return Response(data, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/publish", dependencies=[Depends(auth.require_admin)])
-def publish(settings: Settings) -> dict:
+def publish(body: Annotated[dict, Body()]) -> dict:
     """revision в запросе — та, которую редактировали; сервер присваивает следующую."""
+    catalog = engine.read_catalog(engine_files().load(engine.CATALOG_NAME))
+    try:
+        settings = Settings.model_validate(engine.embed(body, catalog))
+    except ValidationError as error:
+        raise RequestValidationError([{**item, "loc": ("body", *item["loc"])} for item in
+                                      error.errors(include_url=False, include_context=False, include_input=False)]) from None
     storage = store()
     data = storage.latest()
     latest = json.loads(data)["revision"] if data else 0
