@@ -26,7 +26,7 @@ bool requestDTCs()
   if (fakeCarOn()) // проверка на столе: две ошибки, как будто их прислала машина
   {
     clearDTCs();
-    parseDTCResponse("5902FF29E000080212080C");
+    parseDTCResponse("5902FF191C01080212080C");
     return true;
   }
 #endif
